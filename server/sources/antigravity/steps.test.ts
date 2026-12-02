@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pb, pbTime, stepRow, T, trajectoryBlob } from '../../test/antigravity-fixtures';
-import { conversationState, decodeStep, decodeTrajectory, describeAntigravityTool, fileUriPath, readMessage } from './steps';
+import { conversationState, decodeStep, decodeTrajectory, describeAntigravityPrompt, describeAntigravityTool, fileUriPath, readMessage } from './steps';
 
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
 
@@ -108,8 +108,24 @@ describe('conversation state', () => {
   });
 
   it('secrets in a prompt are masked in the title', () => {
-    const st = conversationState([stepRow({ idx: 0, type: T.prompt, at: T0, prompt: 'use token ghp_abcdefghijklmnopqrstuvwxyz0123456789 now' })], {}, 'k');
-    expect(st.title).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    // Built by concatenation so that secret scanners don't flag a made-up token.
+    const token = 'gh' + 'p_' + 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const st = conversationState([stepRow({ idx: 0, type: T.prompt, at: T0, prompt: `use token ${token} now` })], {}, 'k');
+    expect(st.title).not.toContain(token);
+  });
+
+  it('a secret across the 1000-character cut leaks no prefix (masked before cutting)', () => {
+    const token = 'gh' + 'p_' + 'abcdefghijklmnopqrstuvwxyz0123456789';
+    // Whitespace collapses before the cut, so the token is what reaches the title.
+    for (const pad of [980, 990, 995]) {
+      const prompt = `${' '.repeat(pad)}${token} tail`;
+      const st = conversationState([stepRow({ idx: 0, type: T.prompt, at: T0, prompt })], {}, 'k');
+      expect(st.title).not.toMatch(/gh[p]_[a-z]/);
+      const act = st.activities[0].activity;
+      expect(`${act.text} ${act.detail ?? ''}`).not.toMatch(/gh[p]_[a-z]/);
+    }
+    const desc = describeAntigravityPrompt(`${' '.repeat(990)}${token}`);
+    expect(`${desc.text} ${desc.detail ?? ''}`).not.toMatch(/gh[p]_[a-z]/);
   });
 });
 

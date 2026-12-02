@@ -237,10 +237,22 @@ function arg(args: Record<string, unknown>, ...names: string[]): string | undefi
   return undefined;
 }
 
+/** Characters of a prompt (whitespace already collapsed) that are masked before titles and lines are cut from it. */
+const PROMPT_SCAN = 8_000;
+
+/**
+ * The prompt on one line with its secrets masked, BEFORE anything is cut from it: a secret across a cut would leak its
+ * start, too short for the patterns to see. Whitespace is collapsed first (as truncate() does), so a long run of blanks
+ * can't bring a cut secret into view; the scan is capped (PROMPT_SCAN) to keep huge prompts cheap.
+ */
+export function maskedPrompt(raw: string): string {
+  return maskSecrets(raw.replace(/\s+/g, ' ').trim().slice(0, PROMPT_SCAN));
+}
+
 /** Activity of a prompt received by Antigravity: "Received “…”" (kind 'prompt', the basis of "Done in X"). */
 export function describeAntigravityPrompt(raw: string): ActivityDescription {
-  const shown = truncate(maskSecrets(raw.slice(0, 1_000)), 34);
-  return { ...describePrompt(raw), text: truncate(tr('Received “{0}”', [shown]), 46) };
+  const clean = maskedPrompt(raw);
+  return { ...describePrompt(clean), text: truncate(tr('Received “{0}”', [truncate(clean, 34)]), 46) };
 }
 
 /**
@@ -314,7 +326,7 @@ export function conversationState(rows: readonly StepRow[], trajectory: Trajecto
     const when = at ?? trajectory.createdAt ?? 0;
     const id = `${idPrefix}#step:${s.idx}`;
     if (s.type === STEP_PROMPT && s.prompt !== undefined) {
-      if (state.title === undefined) state.title = truncate(maskSecrets(s.prompt.slice(0, 1_000)), TITLE_MAX);
+      if (state.title === undefined) state.title = truncate(maskedPrompt(s.prompt), TITLE_MAX);
       state.activities.push({ idx: s.idx, activity: { id, at: when, ...describeAntigravityPrompt(s.prompt) } });
     } else if (s.type === STEP_TOOL && s.tool) {
       state.stats.toolCalls++;
