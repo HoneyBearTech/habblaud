@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentInfo, ShellJob } from '../../../shared/types';
-import { commandHomes, expandedCommands, folderInCommand, matchParent, parentJobs, runsAgy, START_SLACK_MS, type ParentJob } from './nested';
+import { commandHomes, expandedCommands, folderInCommand, matchParent, parentJobs, programOf, runsAgy, START_SLACK_MS, type ParentJob } from './nested';
 
 const T0 = Date.UTC(2026, 11, 1, 9, 0, 0);
 
@@ -35,6 +35,36 @@ describe('runsAgy', () => {
     ])
       expect(runsAgy(c), c).toBe(true);
     for (const c of ['echo agy', 'git commit -m "agy run"', 'npm test', './scripts/review.sh', 'agyx -p', '', undefined]) expect(runsAgy(c), String(c)).toBe(false);
+  });
+});
+
+describe('env options before agy', () => {
+  it('options with a value (-u NAME, -C dir, --unset NAME), repeated or combined, are skipped', () => {
+    for (const c of [
+      'env -u X agy -p x',
+      'env -i -u X agy -p x',
+      'env -iu X agy -p x',
+      'env -uX -u Y FOO=1 agy',
+      'env --unset=X agy',
+      'env --unset X --chdir /p agy -p x',
+      'env -C /p/app agy -p x',
+      'env -- agy -p x',
+      'env - agy',
+      'env -v -0 agy',
+      "env -S 'FOO=1 agy -p x'",
+      "env --split-string='agy -p x'",
+      'nohup env -i agy',
+    ])
+      expect(runsAgy(c), c).toBe(true);
+    // The value of an option is not the program.
+    for (const c of ['env -u agy npm test', 'env -C agy ls', 'env --unset agy make', 'env -iu agy true', "env -S 'echo agy'", 'env']) expect(runsAgy(c), c).toBe(false);
+  });
+
+  it('programOf: the word after the prefixes', () => {
+    expect(programOf(['env', '-i', '-u', 'X', 'A=1', 'agy'])).toBe('agy');
+    expect(programOf(['FOO=1', 'exec', 'node', 'x.js'])).toBe('node');
+    expect(programOf(['env', '-u'])).toBeUndefined();
+    expect(programOf([])).toBeUndefined();
   });
 });
 

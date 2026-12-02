@@ -67,21 +67,69 @@ export function parentJobs(agents: readonly AgentInfo[], roomPath: (roomId: stri
 }
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
-/** Prefixes skipped before the real command: `env` (and its flags), `exec`, `command`, `nohup`, `time`. */
-const PREFIXES = new Set(['env', 'exec', 'command', 'nohup', 'time', 'builtin']);
+/** Prefixes skipped before the real command (`env` is handled apart, with its options). */
+const PREFIXES = new Set(['exec', 'command', 'nohup', 'time', 'builtin']);
+/** `env` short options that take a value (glued, `-uNAME`, or as the next word): unset, chdir, split string, path. */
+const ENV_VALUE_SHORT = 'uCSP';
+/** `env` long options that take a value (`--unset=NAME` or `--unset NAME`). */
+const ENV_VALUE_LONG = new Set(['--unset', '--chdir', '--split-string']);
+/** How deep `env -S '...'` is followed. */
+const MAX_SPLIT_DEPTH = 3;
 
 /**
- * Does the command run `agy` itself (in any of its parts, also after `cd ... &&`, `env`, `NAME=value` or a path like
- * `/usr/local/bin/agy`)? A script that calls `agy` inside it is not seen here (only its folder can match).
+ * The program a shell segment's words run: past `NAME=value`, `env` with its options (`-i`, `-u NAME`, `-C dir`,
+ * `--unset=NAME`, repeated and combined like `-iu NAME`; `-S '...'` / `--split-string` is read as the command itself)
+ * and the other prefixes. Undefined = none.
+ */
+export function programOf(words: readonly string[], depth = 0): string | undefined {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i++];
+    if (ASSIGN.test(w) || PREFIXES.has(w)) continue;
+    if (w !== 'env') return w;
+    while (i < words.length) {
+      const o = words[i];
+      if (o === '--') {
+        i++;
+        break;
+      }
+      if (o === '-') {
+        i++;
+        continue;
+      }
+      if (!o.startsWith('-')) break;
+      i++;
+      let split: string | undefined;
+      if (o.startsWith('--')) {
+        const eq = o.indexOf('=');
+        const name = eq < 0 ? o : o.slice(0, eq);
+        if (!ENV_VALUE_LONG.has(name)) continue;
+        const value = eq < 0 ? words[i++] : o.slice(eq + 1);
+        if (name === '--split-string') split = value ?? '';
+      } else {
+        for (let k = 1; k < o.length; k++) {
+          if (!ENV_VALUE_SHORT.includes(o[k])) continue;
+          const value = k + 1 < o.length ? o.slice(k + 1) : words[i++];
+          if (o[k] === 'S') split = value ?? '';
+          break;
+        }
+      }
+      if (split !== undefined) return depth < MAX_SPLIT_DEPTH ? programOf([...shellWords(split), ...words.slice(i)], depth + 1) : undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Does the command run `agy` itself (in any of its parts, also after `cd ... &&`, `env` and its options,
+ * `NAME=value` or a path like `/usr/local/bin/agy`)? A script that calls `agy` inside it is not seen here (only its
+ * folder can match).
  */
 export function runsAgy(command: string | undefined): boolean {
   if (!command) return false;
   for (const line of command.split(/\r?\n/)) {
     for (const seg of splitShell(line)) {
-      const words = shellWords(seg.replace(/^[({\s]+/, ''));
-      let i = 0;
-      while (i < words.length && (ASSIGN.test(words[i]) || PREFIXES.has(words[i]) || (i > 0 && words[i - 1] === 'env' && words[i].startsWith('-')))) i++;
-      const prog = words[i];
+      const prog = programOf(shellWords(seg.replace(/^[({\s]+/, '')));
       if (prog && basename(prog) === 'agy') return true;
     }
   }

@@ -465,28 +465,30 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   office.
 - **Nested runs** (`sources/antigravity/nested.ts`): the running shell commands (`AgentInfo.shells`, kind `shell`) of
   the agents with no `provider` (the main tool's sessions and their subagents, the only ones that track their shell
-  commands, see "Waiting on shell") are the possible parents. A conversation joins a command when the command is in
-  the list now, the conversation started no earlier than 5 s before it (`ShellTracker.holdForeground` moves a held
-  command's start to the end of the approval wait) and its folder is the agent's room folder or appears in the command
-  text (`~`, `$HOME`, `${HOME}` written out with the server's home and each Antigravity folder's owner). Best match: by
-  command text, then a command that started before the conversation, then one with no conversation yet, then the most
-  recent. Commands are keyed by account, session and tool_use id (`ShellJob.toolUseId`), which, unlike `ShellJob.id`,
-  stays the same when the command goes to the background and its task id arrives; the key doesn't name the agent that
-  publishes the command, so when a subagent leaves and the main agent takes over its background shell, the coworker
-  (or placeholder) moves to the main agent (`office.moveSub`) instead of ending. The coworker is `office.addSub` with `provider: 'antigravity'` and the Antigravity account
-  (`SubInput.provider`/`account`, optional; other subagents unchanged). A new conversation (seen after the boot) is held
-  for 3 s before `addMain`, so a parent whose transcript is late can still claim it (no arrive/leave ghost). Once a
-  coworker, always a coworker (links kept in memory apart from the conversation records): when the command leaves the
-  list it is `completeSub`, also if the conversation file went away meanwhile, and the conversation is never shown as
-  a main. A conversation already shown as a main that is still working moves under a parent whose command shows up
-  later (after a restart, the parents' commands are read a moment after the boot): `office.dropMainQuietly` (no
-  notice, no offline grace) and `addSub` under the same id. A command that runs `agy` itself (after `cd ... &&`, `env`, `NAME=value` or a
-  path too) with no conversation matched (or shown on its own) after 5 s gets a placeholder coworker (`<parentId>#agy:<toolUseId>`, the command
-  as title, the parent's account, no live activity), completed quietly if a conversation matches later. This part runs
-  whenever the source is on, also with no folder or without `node:sqlite`. `ShellJob.command` is capped at 300
-  characters (`shared/activity.ts`, `MAX_DETAIL`): a folder written after that only matches as the agent's own folder.
-  The claimed ids are not kept across restarts: after one, a recent conversation of a nested run that already ended may
-  show as a main. The plugin summary (`GET /api/mod/summary`) counts a coworker on another account as the session's own.
+  commands, see "Waiting on shell") are the possible parents. A conversation joins a command when the command is in the
+  list now, the conversation started no earlier than 5 s before it (`ShellTracker.holdForeground` moves a held command's
+  start to the end of the approval wait) and its folder is the agent's room folder or appears in the command text (`~`,
+  `$HOME`, `${HOME}` written out with the server's home and each Antigravity folder's owner). Best match: by command
+  text, then a command that started before the conversation, then one with no conversation yet, then the most recent.
+  Commands are keyed by account, session and tool_use id (`ShellJob.toolUseId`), which, unlike `ShellJob.id`, stays the
+  same when the command goes to the background and its task id arrives; the key doesn't name the agent that publishes
+  the command, so when a subagent leaves and the main agent takes over its background shell, the coworker (or
+  placeholder) moves to the main agent (`office.moveSub`) instead of ending. The coworker is `office.addSub` with
+  `provider: 'antigravity'` and the Antigravity account (`SubInput.provider`/`account`, optional; other subagents
+  unchanged). A new conversation (seen after the boot) is held for 3 s before `addMain`, so a parent whose transcript is
+  late can still claim it (no arrive/leave ghost). Once a coworker, always a coworker (links kept in memory apart from
+  the conversation records): when the command leaves the list it is `completeSub`, also if the conversation file went
+  away meanwhile, and the conversation is never shown as a main. A conversation already shown as a main that is still
+  working moves under a parent whose command shows up later (after a restart, the parents' commands are read a moment
+  after the boot): `office.dropMainQuietly` (no notice, no offline grace) and `addSub` under the same id. A command that
+  runs `agy` itself (after `cd ... &&`, `env` with its options such as `-i`, `-u NAME`, `-C dir` or `-S '...'`,
+  `NAME=value` or a path too) with no conversation matched (or shown on its own) after 5 s gets a placeholder coworker
+  (`<parentId>#agy:<toolUseId>`, the command as title, the parent's account, no live activity), completed quietly if a
+  conversation matches later. This part runs whenever the source is on, also with no folder or without `node:sqlite`.
+  `ShellJob.command` is capped at 300 characters (`shared/activity.ts`, `MAX_DETAIL`): a folder written after that only
+  matches as the agent's own folder. The claimed ids are not kept across restarts: after one, a recent conversation of a
+  nested run that already ended may show as a main. The plugin summary (`GET /api/mod/summary`) counts a coworker on
+  another account as the session's own.
 - **History** (`sources/antigravity/history.ts`): conversations whose files changed in the last 7 days, with title,
   folder and times (read through the same copies, with cache by size and change time, reusing the source's state).
   `resolve` never gives a file (404 "the conversation view is not available for Antigravity"), so there is no playback
