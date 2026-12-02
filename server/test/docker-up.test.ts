@@ -7,6 +7,9 @@ import { legacyEnvWarning } from '../legacy';
 import { tempDir } from './fixtures';
 import {
   accountsPayload,
+  ANTIGRAVITY_MOUNTED_SUBDIRS,
+  antigravityAccountsPayload,
+  antigravityDisabled,
   CODEX_MOUNTED_SUBDIRS,
   codexAccountsPayload,
   codexDisabled,
@@ -21,6 +24,7 @@ import {
   envFileKeys,
   hostTimeZone,
   parseArgs,
+  planAntigravityMounts,
   planCodexMounts,
   planCopilotMounts,
   planMounts,
@@ -261,6 +265,69 @@ describe('docker-up', () => {
         [join(a, 'open-sessions-state.json'), a],
         [join(b, 'session-state'), b],
       ]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('Antigravity: mounts ONLY conversations/ (read-only), never the rest of the folder', () => {
+    expect([...ANTIGRAVITY_MOUNTED_SUBDIRS]).toEqual(['conversations']);
+    const host = '/Users/fulano/.gemini/antigravity-cli';
+    const other = '/Users/other/.gemini/antigravity-cli';
+    // The host folder also has sign-in, settings, logs and more: only conversations/ goes in.
+    const dirs = new Set([host, other, `${host}/conversations`, `${host}/logs`, `${host}/brain`, `${other}/conversations`]);
+    const agy: DetectedAccount = { id: 'antigravity-cli', provider: 'antigravity', configDir: host, short: 'A', name: 'Antigravity A', color: '#a77bf3' };
+    const mounts = planAntigravityMounts(
+      [host, other, '/Users/fulano/empty'],
+      [agy, { ...agy, id: 'antigravity-cli~2', configDir: other, short: 'G', name: 'Antigravity G' }, { ...agy, id: 'empty' }],
+      (p) => (dirs.has(slash(p)) ? `/real${slash(p)}` : undefined),
+      () => undefined,
+    );
+    expect(mounts.map((m) => m.binds)).toEqual([
+      [{ source: `/real${host}/conversations`, target: '/antigravity/antigravity-cli/conversations' }],
+      [{ source: `/real${other}/conversations`, target: '/antigravity/antigravity-cli~2/conversations' }],
+    ]);
+    expect(antigravityAccountsPayload(mounts)[0]).toEqual({ id: 'antigravity-cli', provider: 'antigravity', configDir: host, mountDir: '/antigravity/antigravity-cli', short: 'A', name: 'Antigravity A', color: '#a77bf3' });
+    const yml = renderOverride([], new Date(0), undefined, undefined, [], undefined, [], [], {}, mounts);
+    expect(yml).toContain('HABBLAUD_ANTIGRAVITY_DIRS: "/antigravity/antigravity-cli,/antigravity/antigravity-cli~2"');
+    expect(yml).toContain('# Antigravity: ONLY <folder>/conversations, read-only.');
+    expect(yml.match(/read_only: true/g)).toHaveLength(2);
+    for (const other of ['logs', 'brain', 'settings', 'installation_id']) expect(yml).not.toContain(other);
+    const accounts = JSON.parse(JSON.parse(/HABBLAUD_ACCOUNTS: (".*")/.exec(yml)![1]) as string) as Array<Record<string, unknown>>;
+    expect(accounts.map((a) => [a.id, a.provider, a.configDir])).toEqual([
+      ['antigravity-cli', 'antigravity', host],
+      ['antigravity-cli~2', 'antigravity', other],
+    ]);
+    expect(renderOverride([])).not.toContain('HABBLAUD_ANTIGRAVITY_DIRS');
+    expect(antigravityDisabled({ HABBLAUD_ANTIGRAVITY: '0' })).toBe(true);
+    expect(antigravityDisabled({ HABBLAUD_ANTIGRAVITY: 'off' })).toBe(true);
+    expect(antigravityDisabled({ HABBLAUD_ANTIGRAVITY: '1' })).toBe(false);
+    expect(antigravityDisabled({})).toBe(false);
+  });
+
+  it('Antigravity: a conversations/ symlink that leads outside the home (after realpath) is not mounted, with a warning', () => {
+    const tmp = tempDir('habblaud-docker-up-');
+    try {
+      const outside = join(tmp.dir, 'outside');
+      mkdirSync(outside, { recursive: true });
+      const a = join(tmp.dir, 'home-a');
+      const b = join(tmp.dir, 'home-b');
+      const realC = join(tmp.dir, 'real-c');
+      const c = join(tmp.dir, 'home-c');
+      mkdirSync(join(a, 'conversations'), { recursive: true });
+      mkdirSync(b);
+      symlinkSync(outside, join(b, 'conversations'), 'dir');
+      mkdirSync(join(realC, 'conversations'), { recursive: true });
+      symlinkSync(realC, c, 'dir');
+      const agy: DetectedAccount = { id: 'a', provider: 'antigravity', configDir: a, short: 'A', name: 'A', color: '#a77bf3' };
+      const outsideSeen: Array<[string, string]> = [];
+      const mounts = planAntigravityMounts([a, b, c], [agy, { ...agy, id: 'b', configDir: b }, { ...agy, id: 'c', configDir: c }], undefined, (path, home) => outsideSeen.push([path, home]));
+      const real = (p: string) => realpathSync(p);
+      expect(mounts.map((m) => [m.account.id, m.binds])).toEqual([
+        ['a', [{ source: real(join(a, 'conversations')), target: '/antigravity/a/conversations' }]],
+        ['c', [{ source: real(join(realC, 'conversations')), target: '/antigravity/c/conversations' }]],
+      ]);
+      expect(outsideSeen).toEqual([[join(b, 'conversations'), b]]);
     } finally {
       tmp.cleanup();
     }
