@@ -1,5 +1,21 @@
 # Decisions log
 
+## 2026-12-02: Antigravity CLI source ([PR #17](https://github.com/HoneyBearTech/habblaud/pull/17))
+
+**Read copies, never the files in place.** Antigravity's conversation databases use SQLite's write-ahead log. Opening one in place, even read-only, created `-wal` and `-shm` side files next to it (seen while checking the format). The reader copies the `.db` and its `-wal` into a private 0700 temp folder, reads the copy and deletes it. Files over 48 MB are skipped (Docker's `/tmp` is a 64 MB tmpfs), only the first prompt and the latest 400 steps are read, and a failed read is not retried until the files change. Rejected: the summaries database and `last_conversations.json` (each conversation already holds its working folder, and single-file Docker mounts miss later `-wal` files); the `sqlite3` CLI (not in the Docker image).
+
+**Only `conversations/` is opened.** Both `conversations/` and each file must resolve strictly inside the Antigravity folder, and each file must keep its exact `<uuid>.db` / `.db-wal` name. The Docker mount uses the same strict rule. Sign-in, settings, logs and the rest of the folder are never opened or mounted.
+
+**`node:sqlite`, loaded at runtime.** It keeps the server free of runtime dependencies. It is loaded only when an Antigravity folder exists (no warning for others), and on Node 22.12, where it needs a flag, the reader turns itself off with one log line.
+
+**Nested runs come from the parent's shell commands.** A conversation becomes a coworker when a session of the default tool (or one of its subagents) is running a shell command, the conversation started no earlier than 5 s before it, and its folder is the session's own folder or appears in the command text. The link is keyed on the stable tool_use id (not the published job id, which changes when a command goes to the background) and on account and session (not the publishing agent, which changes when a subagent hands a background shell to its main). A new conversation waits 3 s for a parent; a running one shown on its own is moved under a parent that appears later (after a restart) without a leave notice. A command that runs `agy` with no readable conversation gets a placeholder coworker. Rejected: matching by process tree (doesn't work in Docker or on Windows), and by folder and time alone (two runs in one folder would be mislabelled).
+
+**Not in this job.** Terminal view, playback and deliveries for Antigravity (no text transcript); nesting under Codex and Copilot sessions (they don't track shell commands); a usage bar (no quota data); tokens (unconfirmed fields); World (the world server accepts only two tools). All are on the roadmap.
+
+**Review findings.** All were fixed except these:
+- *Rejected:* the plan check's "per-session subagent count sent to World" is not a field that exists, so the plan claim was removed instead.
+- *Deferred:* Copilot's Docker mount and reader have the same weaker containment rule that was fixed here for Antigravity. That is out of this job's scope and is on the roadmap.
+
 ## 2026-11-20: Renovate merges its own pull requests
 
 Job `renovate-automerge` (#13).
