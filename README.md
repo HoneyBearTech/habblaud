@@ -640,6 +640,46 @@ terminal and history. The Copilot account chip is round and hollow and carries t
 - `HABBLAUD_COPILOT_DIRS` (comma-separated) replaces the detection and `HABBLAUD_COPILOT=0` turns Copilot off. In Docker,
   `npm run docker:up` mounts only `session-state/` and `open-sessions-state.json` of each folder, read-only.
 
+### Antigravity
+
+Antigravity CLI (`agy`) conversations show up in the office too: character, project room, activity and title. The
+Antigravity account chip is a hollow hexagon in the account's colour and the characters carry the **ANTIGRAVITY** tag.
+
+- **Without installing anything**, Habblaud reads only the conversation databases Antigravity writes in
+  `~/.gemini/antigravity-cli/conversations/` (`<id>.db` and its `<id>.db-wal`). Nothing else in that folder is opened:
+  sign-in, settings, logs and the rest stay untouched. The files are never opened in place: a conversation that changed
+  is copied into a private temporary folder, read there and the copy is deleted right away; the folder goes when
+  Habblaud stops. Reading needs Node's built-in `node:sqlite` (Node 22.13 or newer); without it Habblaud logs one line
+  and shows only the nested runs below.
+- **Status:** working while a step runs or the conversation was written in the last 5 seconds, idle once the last step
+  is a finished reply. A conversation idle and unchanged for 30 minutes leaves the office. The first prompt is the
+  title; each tool call (a command, a file read or written, a web search) is the activity line.
+- **Nested runs (coworkers):** an `agy` run started from a shell command of a session of the main tool (not Codex or
+  Copilot, which don't track their shell commands), or of one of its subagents, shows up as that agent's coworker, with
+  the ANTIGRAVITY tag and the Antigravity account chip. A conversation joins a command when:
+  - the agent is waiting on that command right now;
+  - the conversation started no earlier than 5 seconds before the command, while it still runs;
+  - the conversation's folder is the agent's own folder, or appears in the command text (`~` and `$HOME` understood).
+    Commands are kept shortened to 300 characters, so a folder written after that only matches as the agent's own
+    folder.
+
+  A match by command text wins over one by folder only, then the most recent command; each conversation joins at most
+  one agent. A new conversation waits up to 3 seconds for its parent before it shows on its own. Once a coworker,
+  always a coworker: when the command ends it is marked done and leaves like other subagents, and it never comes back
+  on its own. If the command runs `agy` itself (also after `cd ... &&`, `env` or `NAME=value`) but no conversation can
+  be seen (for example in Docker without the folder mounted, or without `node:sqlite`), a coworker with the command as
+  its title is still shown, without live activity and with the parent's account chip. After Habblaud restarts, a recent
+  conversation of a nested run that already ended may show on its own.
+- **History:** the conversations of the last 7 days are listed with title, folder and time; opening one shows that
+  summary only, without playback.
+- **Not supported:** tokens and cost (the files carry numbers that look like usage, but what they count could not be
+  confirmed), the 5-hour and weekly usage bar (the files have no usage-limit data), the terminal view, history playback
+  and deliveries (there is no text transcript), messages and approvals from the office, and nesting runs started from
+  Codex or Copilot sessions. Antigravity agents and coworkers are not sent to [Habblaud World](#habblaud-world).
+- `HABBLAUD_ANTIGRAVITY_DIRS` (comma-separated, one folder per account) replaces the detection and
+  `HABBLAUD_ANTIGRAVITY=0` turns Antigravity off. In Docker, `npm run docker:up` mounts only `conversations/` of each
+  folder, read-only.
+
 ### GitHub in the office
 
 What the agents do on GitHub livens up the project's room, with no token and no internet access: Habblaud reads the
@@ -764,13 +804,15 @@ Everything works without configuring anything. If you need to adjust something, 
 | `HABBLAUD_COPILOT` | on | `0` turns off Copilot CLI in the office. |
 | `HABBLAUD_COPILOT_DIRS` | automatic detection | Copilot CLI folders, comma-separated (instead of `COPILOT_HOME` or `~/.copilot`). |
 | `HABBLAUD_COPILOT_CREDIT_LIMIT` | — | Monthly Copilot AI-credit allowance (a positive number, e.g. `1500` for Pro) for the usage card's bar. Without it the card shows only the credits used. |
+| `HABBLAUD_ANTIGRAVITY` | on | `0` turns off Antigravity CLI in the office (its conversations and its nested runs). |
+| `HABBLAUD_ANTIGRAVITY_DIRS` | automatic detection | Antigravity CLI folders, comma-separated, one per account (instead of `~/.gemini/antigravity-cli`). |
 | `HABBLAUD_UPDATE_CHECK` | on | `0` turns off the new-version check (a request to the repository's releases on GitHub every 6 h). |
 | `HABBLAUD_LANG` | system language, otherwise `en` | Language of the texts the server builds (activities, notices, logs): `pt-BR`, `en`, `es` or `fr`. The interface follows the browser or the choice in Settings › Language. See [Languages](#languages). |
 | `HABBLAUD_ACCOUNTS` | — | JSON to customize name, letter or color, matched by the account folder name. E.g. `[{"id":".claude-conta2","name":"Trabalho","short":"T","color":"#5cc97b"}]`. |
 
 **In Docker**, `HABBLAUD_PORT`, `HABBLAUD_BIND`, `HABBLAUD_ALLOWED_HOSTS`, `HABBLAUD_DEMO`, `HABBLAUD_TERMINAL`,
-`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, the `HABBLAUD_WORLD*` and the
-`HABBLAUD_REMOTE_*` apply (in `.env` or in the environment), as do `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_USAGE_DIR` and
+`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_ANTIGRAVITY`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, the `HABBLAUD_WORLD*` and the
+`HABBLAUD_REMOTE_*` apply (in `.env` or in the environment), as do `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` and
 `HABBLAUD_ACCOUNTS` (read by `docker:up` on the host); the rest are fixed inside the container. Options: `npm run docker:up -- --no-build` (starts without rebuilding),
 `npm run docker:down` (stops) and `npm run docker:logs` (follows the logs).
 

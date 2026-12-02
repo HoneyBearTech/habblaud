@@ -639,6 +639,49 @@ tokens, terminal e histórico. O chip da conta do Copilot é redondo e vazado e 
 - `HABBLAUD_COPILOT_DIRS` (separadas por vírgula) substitui a detecção e `HABBLAUD_COPILOT=0` desliga o Copilot. No
   Docker, o `npm run docker:up` monta só `session-state/` e `open-sessions-state.json` de cada pasta, só leitura.
 
+### Antigravity
+
+As conversas do Antigravity CLI (`agy`) também aparecem no escritório: personagem, sala do projeto, atividade e título.
+O chip da conta do Antigravity é um hexágono vazado na cor da conta e os personagens levam a etiqueta **ANTIGRAVITY**.
+
+- **Sem instalar nada**, o Habblaud lê só os bancos de conversa que o Antigravity grava em
+  `~/.gemini/antigravity-cli/conversations/` (`<id>.db` e o `<id>.db-wal` dele). Nada mais dessa pasta é aberto: login,
+  configurações, logs e o resto ficam intactos. Os arquivos nunca são abertos no lugar: uma conversa que mudou é
+  copiada para uma pasta temporária privada, lida lá e a cópia é apagada na hora; a pasta some quando o Habblaud para.
+  A leitura precisa do `node:sqlite` embutido no Node (Node 22.13 ou mais novo); sem ele o Habblaud registra uma linha
+  no log e mostra só as execuções aninhadas abaixo.
+- **Estado:** trabalhando enquanto um passo roda ou a conversa foi gravada nos últimos 5 segundos, ocioso quando o
+  último passo é uma resposta terminada. Uma conversa ociosa e sem mudança por 30 minutos sai do escritório. O primeiro
+  pedido é o título; cada chamada de ferramenta (um comando, um arquivo lido ou gravado, uma busca na web) é a linha de
+  atividade.
+- **Execuções aninhadas (colegas):** uma execução do `agy` iniciada por um comando de shell de uma sessão da ferramenta
+  principal (não o Codex nem o Copilot, que não acompanham os comandos de shell), ou de um dos subagentes dela, aparece
+  como colega desse agente, com a etiqueta ANTIGRAVITY e o chip da conta do Antigravity. Uma conversa entra num comando
+  quando:
+  - o agente está esperando esse comando agora;
+  - a conversa começou no máximo 5 segundos antes do comando, enquanto ele ainda roda;
+  - a pasta da conversa é a pasta do próprio agente, ou aparece no texto do comando (`~` e `$HOME` entendidos). Os
+    comandos são guardados cortados em 300 caracteres, então uma pasta escrita depois disso só casa como a pasta do
+    próprio agente.
+
+  Um casamento pelo texto do comando vence um só pela pasta, depois o comando mais recente; cada conversa entra em no
+  máximo um agente. Uma conversa nova espera até 3 segundos pelo pai antes de aparecer sozinha. Uma vez colega, sempre
+  colega: quando o comando termina, ela é marcada como concluída e sai como os outros subagentes, e nunca volta
+  sozinha. Se o comando roda o próprio `agy` (também depois de `cd ... &&`, `env` ou `NOME=valor`) mas nenhuma conversa
+  aparece (por exemplo no Docker sem a pasta montada, ou sem `node:sqlite`), ainda aparece um colega com o comando como
+  título, sem atividade ao vivo e com o chip da conta do pai. Depois que o Habblaud reinicia, uma conversa recente de
+  uma execução aninhada que já terminou pode aparecer sozinha.
+- **Histórico:** as conversas dos últimos 7 dias aparecem com título, pasta e horário; abrir uma mostra só esse resumo,
+  sem reprodução.
+- **Não suportado:** tokens e custo (os arquivos têm números que parecem uso, mas não deu para confirmar o que contam),
+  a barra de uso de 5 horas e semanal (os arquivos não têm dados de limite de uso), a visão de terminal, a reprodução do
+  histórico e as entregas (não há transcrição em texto), mensagens e aprovações pelo escritório, e aninhar execuções
+  iniciadas por sessões do Codex ou do Copilot. Agentes e colegas do Antigravity não são enviados ao
+  [Habblaud World](#habblaud-world).
+- `HABBLAUD_ANTIGRAVITY_DIRS` (separado por vírgula, uma pasta por conta) substitui a detecção e
+  `HABBLAUD_ANTIGRAVITY=0` desliga o Antigravity. No Docker, o `npm run docker:up` monta só a `conversations/` de cada
+  pasta, somente leitura.
+
 ### GitHub no escritório
 
 O que os agentes fazem no GitHub anima a sala do projeto, sem token e sem acessar a internet: o Habblaud lê nos
@@ -763,13 +806,15 @@ Tudo funciona sem configurar nada. Se precisar ajustar, use variáveis de ambien
 | `HABBLAUD_COPILOT` | ligado | `0` desliga o Copilot CLI no escritório. |
 | `HABBLAUD_COPILOT_DIRS` | detecção automática | Pastas do Copilot CLI, separadas por vírgula (no lugar de `COPILOT_HOME` ou `~/.copilot`). |
 | `HABBLAUD_COPILOT_CREDIT_LIMIT` | — | Franquia mensal de créditos de IA do Copilot (um número positivo, ex.: `1500` no Pro) para a barra do cartão de uso. Sem ela o cartão mostra só os créditos usados. |
+| `HABBLAUD_ANTIGRAVITY` | ligado | `0` desliga o Antigravity CLI no escritório (as conversas e as execuções aninhadas). |
+| `HABBLAUD_ANTIGRAVITY_DIRS` | detecção automática | Pastas do Antigravity CLI, separadas por vírgula, uma por conta (em vez de `~/.gemini/antigravity-cli`). |
 | `HABBLAUD_UPDATE_CHECK` | ligado | `0` desliga a verificação de versão nova (uma consulta às releases do repositório no GitHub a cada 6 h). |
 | `HABBLAUD_LANG` | idioma do sistema, senão `en` | Idioma dos textos montados pelo servidor (atividades, avisos, logs): `pt-BR`, `en`, `es` ou `fr`. A interface segue o navegador ou a escolha em Configurações › Idioma. Ver [Idiomas](#idiomas). |
 | `HABBLAUD_ACCOUNTS` | — | JSON para personalizar nome, letra ou cor, casado pelo nome da pasta da conta. Ex.: `[{"id":".claude-conta2","name":"Trabalho","short":"T","color":"#5cc97b"}]`. |
 
 **No Docker**, valem `HABBLAUD_PORT`, `HABBLAUD_BIND`, `HABBLAUD_ALLOWED_HOSTS`, `HABBLAUD_DEMO`, `HABBLAUD_TERMINAL`,
-`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, os `HABBLAUD_WORLD*` e os
-`HABBLAUD_REMOTE_*` (no `.env` ou no ambiente) e `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_USAGE_DIR` e
+`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_ANTIGRAVITY`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, os `HABBLAUD_WORLD*` e os
+`HABBLAUD_REMOTE_*` (no `.env` ou no ambiente) e `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` e
 `HABBLAUD_ACCOUNTS` (lidas pelo `docker:up` no host); as demais ficam fixas dentro do container. Opções: `npm run docker:up -- --no-build` (sobe sem reconstruir),
 `npm run docker:down` (para) e `npm run docker:logs` (acompanha os logs).
 
