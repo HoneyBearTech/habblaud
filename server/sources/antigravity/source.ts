@@ -123,10 +123,8 @@ export class AntigravitySource implements AgentSource {
     const home = opts.home ?? env.HOME ?? '';
     const sqlite = opts.sqlite === undefined ? loadSqlite() : (opts.sqlite ?? undefined);
     const dirs = sqlite ? opts.dirs : [];
-    if (!sqlite && opts.dirs.length) {
-      this.off = tr('node:sqlite is not available (Node 22.13 or newer needed)');
-      log.warn(tr('Antigravity: node:sqlite is not available in this Node ({0}); conversations are not read (Node 22.13 or newer needed).', [process.version]));
-    }
+    // Without node:sqlite: nothing is read (the server's startup summary says so in one line; sources() gives the reason).
+    if (!sqlite && opts.dirs.length) this.off = tr('node:sqlite is not available (Node 22.13 or newer needed)');
     if (sqlite) this.reader = new CopyReader(sqlite, opts.tmpRoot);
     const others = opts.accounts.allEntries();
     this.detected = detectAntigravityAccounts(opts.dirs, {

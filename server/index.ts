@@ -536,7 +536,7 @@ server.listen(config.port, config.host, () => {
     log.info(tr('   Antigravity: {0} account(s), {1} open conversation(s).', [agyAccounts.length, open]));
     for (const a of agyAccounts) log.info(tr('   Antigravity account {0} ({1}): {2}', [a.detected.short, a.id, a.detected.configDir]));
   } else if (antigravity && antigravityDirs.length) {
-    log.info(tr('   Antigravity: conversations not read (node:sqlite missing); only nested `agy` commands are shown.'));
+    log.info(tr('   Antigravity: conversations not read: node:sqlite is missing in Node {0} (22.13 or newer needed); only nested `agy` commands are shown.', [process.version]));
   } else {
     log.info(
       tr('   Antigravity: {0}.', [config.antigravity ? tr('no Antigravity folder found (set HABBLAUD_ANTIGRAVITY_DIRS); only nested `agy` commands are shown') : tr('off (HABBLAUD_ANTIGRAVITY=0)')]),
