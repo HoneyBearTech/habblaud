@@ -9,7 +9,7 @@
 // Building tokens for World (`WorldUplink.tokens`): input + output of all the real agents, for today and for the
 // last 7 calendar days (today and the 6 before), read from "My day" (server/history/daystats.ts) always with the
 // `real` source: the demo mode agents never go in. Only the accounts of tools World accepts count (isWorldProvider):
-// the agents of the others (Copilot) are left out of the packet, and so are their tokens. Rounded to 2 significant digits (the world server still converts
+// the agents of the others (Copilot, Antigravity) are left out of the packet, and so are their tokens. Rounded to 2 significant digits (the world server still converts
 // them into a range). Past days do not change: they stay stored; today's is reread every `ttlMs`.
 import { addDays } from '../../shared/daystats';
 import { isWorldProvider, roundTokens } from '../../shared/world/projection';
