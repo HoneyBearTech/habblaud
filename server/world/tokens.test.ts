@@ -108,6 +108,21 @@ describe('BuildingTokens', () => {
     expect(new BuildingTokens({ stats, now: () => T0 }).read()).toEqual({ day: 33_000, week: 33_000 });
   });
 
+  it('the tokens of Antigravity accounts do not count either', () => {
+    const stats = fakeStats({});
+    const counts = (tokensIn: number, tokensOut: number) => ({ ...zeroCounts(), tokensIn, tokensOut });
+    stats.day = (day: string, _tz: string, source?: StatsSource) => {
+      stats.calls.push([day, source]);
+      if (day !== '2026-10-15') return null;
+      const accounts = [
+        { id: 'acc-default', counts: counts(10_000, 1_000) },
+        { id: 'antigravity-cli', provider: 'antigravity', counts: counts(5_000_000, 500_000) },
+      ];
+      return { source: 'real', demoAvailable: false, today: day, serverTime: T0, stats: { totals: { counts: counts(5_010_000, 501_000) }, accounts } } as unknown as DayStatsResponse;
+    };
+    expect(new BuildingTokens({ stats, now: () => T0 }).read()).toEqual({ day: 11_000, week: 11_000 });
+  });
+
   it('with the real DayStatsService: a Copilot agent in the office adds nothing to the building tokens', () => {
     let now = T0;
     const base: AgentInfo = {
