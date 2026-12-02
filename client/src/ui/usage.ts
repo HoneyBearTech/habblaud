@@ -11,12 +11,13 @@
 // (HABBLAUD_COPILOT_CREDIT_LIMIT), a bar "140 of 1,500 AI credits" with the percent and "resets in N days"; without
 // one, the month's and today's credits in a line (the tooltip says how to get a bar); with none this month, a message.
 // While the session files are still being read for the first time ('counting'), "Counting Copilot AI credits…", never 0.
+// Antigravity account: its files have no usage-limit data, so the card only says so (no bar, no setup steps).
 import type { AccountInfo, CreditUsage } from '../../../shared/types';
 import type { UiContext } from './context';
 import { h, KeyedList, setAttr, setHidden, setStyleVar, setText, setTitle, setVariant } from './dom';
 import { daysUntil, FIVE_HOURS_MS, formatCredits, relativeTime, usageLevel, usageWindowView, WEEK_MS, type UsageWindowView } from './format';
 import { ICONS } from './icons';
-import { isCodex, isCopilot, isDefaultProvider, PROVIDER_NAME, providerOf, showsProviderTag } from './provider';
+import { isAntigravity, isCodex, isCopilot, isDefaultProvider, PROVIDER_NAME, providerOf, showsProviderTag } from './provider';
 import { usageRowFits } from './usage-row';
 import { createAccountChip, createProviderTag, updateAccountChip, updateProviderTag } from './widgets';
 import { tr } from '../../../shared/i18n';
@@ -190,7 +191,7 @@ export function showsUsageAge(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pr
 export function usageSubtitle(a: Pick<AccountInfo, 'email' | 'plan' | 'configDir' | 'provider'>): string {
   if (a.email) return a.email;
   if (isCodex(a)) return a.plan ? tr('{0} plan', [a.plan]) : 'Codex';
-  if (isCopilot(a)) return tr('on this computer');
+  if (isCopilot(a) || isAntigravity(a)) return tr('on this computer');
   return a.configDir;
 }
 
@@ -199,6 +200,7 @@ export function usageMessage(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pro
   const state = cardState(a);
   if (state === 'noquota') return [tr('no quota'), tr('no quota')];
   if (isCodex(a)) return [tr('no data yet'), tr('no data')];
+  if (isAntigravity(a)) return [tr('no usage-limit data in its files'), tr('no data')];
   if (isCopilot(a)) {
     // Still reading the session files for the first time: no numbers yet, but not "none used" either.
     if (copilotCounting(a)) return [tr('Counting Copilot AI credits…'), tr('counting…')];
@@ -238,6 +240,12 @@ export function copilotUsageNote(a: Pick<AccountInfo, 'provider' | 'usage'>): st
   if (!isCopilot(a)) return '';
   const note = tr('AI credits used by the Copilot CLI sessions on this computer, counted from their session files (1 unit = 1 credit; the month starts on the 1st, UTC). Credits used on other computers, in the editor or on the website are not included.');
   return copilotCredits(a)?.limit === undefined && !copilotCounting(a) ? `${note} ${tr('Set HABBLAUD_COPILOT_CREDIT_LIMIT to show a bar')}.` : note;
+}
+
+/** Explanation of the card of an Antigravity account (tooltip); '' on the others. */
+export function antigravityUsageNote(a: Pick<AccountInfo, 'provider'>): string {
+  if (!isAntigravity(a)) return '';
+  return tr('Antigravity writes no usage-limit data to its files, so there is no usage bar and nothing to set up.');
 }
 
 /** Explanation of the card of a Codex account (tooltip); '' on the others. */
@@ -399,6 +407,7 @@ export class UsageCards {
     const now = this.ctx.now();
     const codex = isCodex(a);
     const copilot = isCopilot(a);
+    const agy = isAntigravity(a);
     updateAccountChip(r.chip, a);
     setStyleVar(card, '--acc', a.color);
     setText(r.name, a.name);
@@ -454,10 +463,10 @@ export class UsageCards {
     setText(r.msgShort, msgShort);
     // Copilot: the message is the credits line (or "none this month") whenever there is no bar.
     setHidden(r.msg, copilot ? !!bar : state !== 'empty' && state !== 'noquota');
-    // Copilot: nothing to enable (its credits are counted from the session files).
-    setHidden(r.how, state === 'noquota' || copilot);
+    // Copilot: nothing to enable (its credits are counted from the session files). Antigravity: nothing to enable either.
+    setHidden(r.how, state === 'noquota' || copilot || agy);
     r.msg.classList.toggle('is-noquota', state === 'noquota');
-    setTitle(r.msg, state === 'noquota' ? codexUsageNote(a, now) : copilotUsageNote(a));
+    setTitle(r.msg, state === 'noquota' ? codexUsageNote(a, now) : agy ? antigravityUsageNote(a) : copilotUsageNote(a));
     setText(r.howLong, codex ? tr('How it works') : tr('How to enable'));
     setText(r.howShort, codex ? tr('Learn more') : tr('Enable'));
     r.how.dataset.help = codex ? 'codex' : 'usage';
@@ -521,6 +530,13 @@ export class UsageCards {
     syncRows(r.tipRows, rows);
 
     // Codex: its own explanation, without the Claude Code step by step (there is nothing to install for the usage).
+    if (isAntigravity(a)) {
+      // Antigravity: no usage-limit data in its files; no setup steps.
+      setText(r.tipNote, antigravityUsageNote(a));
+      setHidden(r.tipNote, false);
+      setHidden(r.tipSetup, true);
+      return;
+    }
     if (isCopilot(a)) {
       // Copilot: what is counted (this computer only) and, without an allowance, how to get a bar.
       setText(r.tipNote, copilotUsageNote(a));

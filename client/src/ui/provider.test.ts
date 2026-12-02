@@ -8,9 +8,11 @@ import {
   emptyOfficeHint,
   fallbackShort,
   hasCodexPermission,
+  isAntigravity,
   isCodex,
   isCopilot,
   isDefaultProvider,
+  looksLikeAntigravityId,
   looksLikeCodexId,
   looksLikeCopilotId,
   PROVIDER_NAME,
@@ -122,5 +124,27 @@ describe('Copilot accounts and agents', () => {
     expect(emptyOfficeHint([{ short: 'P', provider: 'copilot' }])).toMatch(/^Open \S.* or Copilot in any project and watch your agent arrive\.$/);
     expect(emptyOfficeHint([{ short: 'P', provider: 'copilot' }, { short: 'Q', provider: 'copilot' }])).toContain(' or Copilot ');
     expect(emptyOfficeHint([{ short: 'C' }, { short: 'P', provider: 'copilot' }])).not.toContain('Copilot');
+  });
+});
+
+describe('Antigravity accounts and agents', () => {
+  it('is its own tool: not the default one, with its own name, badge and fallback letter', () => {
+    expect(isAntigravity({ provider: 'antigravity' })).toBe(true);
+    expect(isAntigravity({ provider: 'copilot' })).toBe(false);
+    expect(isDefaultProvider({ provider: 'antigravity' })).toBe(false);
+    expect(PROVIDER_NAME.antigravity).toBe('Antigravity');
+    for (const id of ['antigravity-cli', 'demo:antigravity-cli', 'antigravity-cli~2', '/home/user/.gemini/antigravity-cli']) expect(looksLikeAntigravityId(id), id).toBe(true);
+    for (const id of ['.codex', 'myantigravity', '']) expect(looksLikeAntigravityId(id), id).toBe(false);
+    expect(accountProvider(undefined, 'antigravity-cli')).toBe('antigravity');
+    expect(fallbackShort('antigravity-cli')).toBe('A');
+    expect(showsProviderTag('antigravity', 'Work')).toBe(true);
+    expect(showsProviderTag('antigravity', 'Antigravity')).toBe(false);
+  });
+
+  it('chip label and the empty-office text', () => {
+    expect(accountChipLabel({ name: 'Antigravity', provider: 'antigravity' }, 'antigravity-cli', 'antigravity')).toBe('Antigravity');
+    expect(accountChipLabel(undefined, 'antigravity-cli', 'antigravity')).toBe('antigravity-cli · Antigravity');
+    expect(emptyOfficeHint([{ short: 'A', provider: 'antigravity' }])).toMatch(/^Open \S.* or Antigravity in any project and watch your agent arrive\.$/);
+    expect(emptyOfficeHint([{ short: 'C' }, { short: 'A', provider: 'antigravity' }])).not.toContain('Antigravity');
   });
 });

@@ -10,7 +10,7 @@ import type { UiComponent, UiContext } from './context';
 import { h, iconButton, setAttr, setHidden, setText, setTitle } from './dom';
 import { calendarDayDiff, formatClock, formatDateTime, normalizeSearch, plural, shortPath } from './format';
 import { ICONS } from './icons';
-import { isCopilot, isDefaultProvider, PROVIDER_NAME, providerOf } from './provider';
+import { isAntigravity, isCopilot, isDefaultProvider, PROVIDER_NAME, providerOf } from './provider';
 import { sessionProjectName, TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
 import { createAccountChip, updateAccountChip } from './widgets';
 import { intlLocale, tr } from '../../../shared/i18n';
@@ -49,7 +49,7 @@ export function parseRecentSessions(raw: unknown): RecentSession[] {
     const firstAt = num(o.firstAt);
     const agentId = str(o.agentId);
     // Absent = Claude Code (it never writes 'claude').
-    if (o.provider === 'codex' || o.provider === 'copilot') s.provider = o.provider;
+    if (o.provider === 'codex' || o.provider === 'copilot' || o.provider === 'antigravity') s.provider = o.provider;
     if (project) s.project = project;
     if (title) s.title = title;
     if (firstAt !== undefined) s.firstAt = firstAt;
@@ -321,7 +321,7 @@ export class HistoryPopover implements UiComponent {
     const meta = h(
       'span',
       { class: 'ui-hist__meta' },
-      tool ? h('span', { class: 'ui-prov ui-prov--xs', text: tool, attrs: { 'data-provider': isCopilot(s) ? 'copilot' : undefined } }) : null,
+      tool ? h('span', { class: 'ui-prov ui-prov--xs', text: tool, attrs: { 'data-provider': isCopilot(s) || isAntigravity(s) ? providerOf(s) : undefined } }) : null,
       h('span', { class: 'ui-hist__project', text: project }),
       h('span', { class: 'ui-hist__time', text: formatClock(s.lastAt, false) }),
     );

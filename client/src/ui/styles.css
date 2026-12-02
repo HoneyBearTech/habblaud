@@ -382,6 +382,33 @@
     inset 0 -6px 0 rgba(0, 0, 0, 0.3);
 }
 
+/* Antigravity account: hollow hexagon (dark inside, ring and letter in the account's color), a fourth shape next to
+   the square, stepped and round ones. The ring is the chip itself; the dark inside is a smaller hexagon behind the
+   letter. */
+.ui-acc-chip[data-provider='antigravity'] {
+  --ring: 2px;
+  position: relative;
+  isolation: isolate;
+  border-radius: 0;
+  background: var(--acc);
+  color: var(--acc);
+  box-shadow: none;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.ui-acc-chip[data-provider='antigravity']::before {
+  content: '';
+  position: absolute;
+  inset: var(--ring);
+  z-index: -1;
+  background: #161b26;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.ui-acc-chip--lg[data-provider='antigravity'] {
+  --ring: 3px;
+}
+
 /* "Codex" text badge next to the account name (system font: in Pixelify the "C" looks like an "O"). */
 .ui-prov {
   display: inline-flex;
@@ -401,6 +428,13 @@
 
 .ui-prov[hidden] {
   display: none;
+}
+
+/* "Antigravity" badge: the same pill with a violet tint. */
+.ui-prov[data-provider='antigravity'] {
+  background: rgba(176, 132, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(176, 132, 255, 0.45);
+  color: #e6dbff;
 }
 
 /* "Copilot" badge: the same pill with a cool tint, apart from the "Codex" one. */
