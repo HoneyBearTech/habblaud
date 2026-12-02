@@ -281,6 +281,27 @@ describe.skipIf(!HAS_SQLITE)('Antigravity source: nested runs (coworkers)', () =
     expect(ctx.agent(`${ACC}:${C2}`)?.parentId).toBe('m2');
   });
 
+  it('two commands in one folder a second apart, one conversation readable: one coworker and one placeholder', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    ctx.office.setShells('m1', [job('j1', t0, 'agy -p one'), job('j2', t0 + 1_000, 'agy -p two')]);
+    ctx.advance(1_500);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'two' }]);
+    ctx.poll();
+    // The newer command gets the conversation.
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working' });
+    for (let i = 0; i < 2; i++) {
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+    }
+    // The older one is still in the office, as a placeholder.
+    expect(ctx.agent('m1#agy:j1')).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working' });
+    expect(ctx.agent('m1#agy:j2')).toBeUndefined();
+    expect(ctx.office.list().filter((a) => a.kind === 'sub').map((a) => a.id).sort()).toEqual([KEY, 'm1#agy:j1'].sort());
+  });
+
   it('a subagent of the session can be the parent', () => {
     const ctx = setup();
     ctx.parent('m1', '/p/app');

@@ -480,9 +480,14 @@ export class AntigravitySource implements AgentSource {
     }
   }
 
-  /** Does a conversation this source knows match the command (then it gets no placeholder)? */
+  /**
+   * Does a conversation this source knows match the command (then it gets no placeholder)? A conversation that joined
+   * another command is that command's, not this one's.
+   */
   private hasConversation(pj: ParentJob): boolean {
     for (const c of this.convs.values()) {
+      const linked = this.coworkers.get(c.key)?.jobKey;
+      if (linked !== undefined && linked !== pj.key) continue;
       const st = c.state;
       if (st?.cwd && c.seen && matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(c.seen) }, [pj], this.homes)) return true;
     }
