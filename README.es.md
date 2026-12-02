@@ -707,7 +707,8 @@ etiqueta **ANTIGRAVITY**.
   `env` o `NOMBRE=valor`) pero no se ve ninguna conversación (por ejemplo en Docker sin la carpeta montada, o sin
   `node:sqlite`), igualmente aparece un compañero con el comando como título, sin actividad en vivo y con el chip de la
   cuenta del padre. Después de reiniciar Habblaud, una conversación reciente de una ejecución anidada que ya terminó
-  puede aparecer sola.
+  puede aparecer sola; una que aún corre vuelve debajo de su sesión en cuanto se leen de nuevo los comandos de la
+  sesión.
 - **Historial:** las conversaciones de los últimos 7 días aparecen con título, carpeta y hora; abrir una muestra solo
   ese resumen, sin reproducción.
 - **No soportado:** tokens y costo (los archivos tienen números que parecen uso, pero no se pudo confirmar qué cuentan),

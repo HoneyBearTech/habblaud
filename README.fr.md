@@ -710,7 +710,8 @@ l'étiquette **ANTIGRAVITY**.
   (aussi après `cd ... &&`, `env` ou `NOM=valeur`) mais qu'aucune conversation n'est visible (par exemple dans Docker
   sans le dossier monté, ou sans `node:sqlite`), un collègue avec la commande comme titre apparaît quand même, sans
   activité en direct et avec la pastille du compte du parent. Après un redémarrage de Habblaud, une conversation récente
-  d'une exécution imbriquée déjà terminée peut apparaître seule.
+  d'une exécution imbriquée déjà terminée peut apparaître seule ; une exécution encore en cours revient sous sa session
+  dès que les commandes de la session sont relues.
 - **Historique :** les conversations des 7 derniers jours sont listées avec titre, dossier et heure ; en ouvrir une
   n'affiche que ce résumé, sans relecture.
 - **Non pris en charge :** les tokens et le coût (les fichiers contiennent des nombres qui ressemblent à de l'usage, mais

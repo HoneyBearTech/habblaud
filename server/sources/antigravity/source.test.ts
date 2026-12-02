@@ -1,7 +1,7 @@
 // Antigravity source integration: a temporary Antigravity folder (synthetic SQLite conversations), the AccountsService
 // and the Office, with parents that track their shell commands (Office.setShells).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, ShellJob } from '../../../shared/types';
@@ -350,6 +350,131 @@ describe.skipIf(!HAS_SQLITE)('Antigravity source: nested runs (coworkers)', () =
     expect(ctx.agent()?.status).toBe('done');
   });
 
+  it('a coworker whose conversation file goes away is still completed when its command ends', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    ctx.office.setShells('m1', [tracked('toolu_a', t0, 'agy -p "a"')]);
+    ctx.advance(1_000);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'a' }]);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', status: 'working' });
+    rmSync(ctx.h.pathOf(C1));
+    for (let i = 0; i < 2; i++) {
+      ctx.advance(10_000);
+      ctx.poll();
+    }
+    // The command still runs: the coworker stays.
+    expect(ctx.agent()?.status).toBe('working');
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it('a coworker whose conversation file comes back goes on as the same coworker (never a main)', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    ctx.office.setShells('m1', [tracked('toolu_b', t0, 'agy -p "b"')]);
+    ctx.advance(1_000);
+    const steps: StepSpec[] = [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'b' }];
+    ctx.write(C1, '/p/app', steps);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', status: 'working' });
+    rmSync(ctx.h.pathOf(C1));
+    ctx.advance(10_000);
+    ctx.poll();
+    // Back, with a new step: same coworker, new activity, no main agent, no placeholder.
+    ctx.write(C1, '/p/app', [...steps, { idx: 1, type: T.tool, at: ctx.now(), tool: { name: 'run_command', args: { CommandLine: 'npm test' } } }]);
+    for (let i = 0; i < 2; i++) {
+      ctx.advance(HOLD_MS);
+      ctx.poll();
+    }
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working', activity: { tool: 'Bash', kind: 'test' } });
+    expect(ctx.office.list().filter((a) => a.kind === 'main').map((a) => a.id)).toEqual(['m1']);
+    expect(ctx.office.list().filter((a) => a.kind === 'sub').map((a) => a.id)).toEqual([KEY]);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it("a subagent's background command taken over by the main agent keeps its coworker (moved to the main agent)", () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.office.addSub({ id: 'sub1', parentId: 'm1', sessionId: 's-m1', role: 'Explore', background: false, startedAt: ctx.now() });
+    ctx.source.boot();
+    const t0 = ctx.now();
+    const bg = tracked('toolu_s', t0, 'agy -p "deep check"', true, 'btask_s');
+    ctx.office.setShells('sub1', [bg]);
+    ctx.advance(1_000);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'deep check' }]);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'sub1', status: 'working' });
+    // The subagent finishes; its background shell goes on, now published by the main agent.
+    ctx.office.completeSub('sub1');
+    ctx.office.setShells('m1', [bg]);
+    for (let i = 0; i < 3; i++) {
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+      expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working' });
+    }
+    expect(ctx.office.list().filter((a) => a.provider === 'antigravity').map((a) => a.id)).toEqual([KEY]);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it('after a restart, a run shown on its own before its parent is known moves under the parent quietly', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    const t0 = ctx.now();
+    // agy is busy (a tool call in flight) when Habblaud starts; the parent's shells are not read yet.
+    ctx.write(C1, '/p/app', [
+      { idx: 0, type: T.prompt, at: t0 - 4_000, prompt: 'nested review' },
+      { idx: 1, type: T.tool, at: t0 - 2_000, status: 1, tool: { name: 'run_command', args: { CommandLine: 'git diff' } } },
+    ], t0 - 2_000);
+    ctx.source.boot();
+    ctx.office.commit();
+    expect(ctx.agent()).toMatchObject({ kind: 'main' });
+    // The parent's transcript is read: its command is running.
+    ctx.office.setShells('m1', [tracked('toolu_r', t0 - 5_000, 'agy -p "nested review"')]);
+    ctx.advance(1_000);
+    ctx.source.poll();
+    ctx.office.tick();
+    const out = ctx.office.commit();
+    expect(out.snapshot.agents.find((a) => a.id === KEY)).toMatchObject({ kind: 'sub', parentId: 'm1', provider: 'antigravity', status: 'working' });
+    expect(out.notices.filter((n) => n.agentId === KEY)).toEqual([]);
+    expect(out.snapshot.agents.filter((a) => a.status === 'offline')).toEqual([]);
+    // No placeholder for that command.
+    ctx.advance(PLACEHOLDER_DELAY_MS);
+    ctx.poll();
+    expect(ctx.office.list().filter((a) => a.provider === 'antigravity').map((a) => a.id)).toEqual([KEY]);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it('a command whose conversation is shown on its own (already finished) gets no placeholder', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    const t0 = ctx.now();
+    ctx.write(C1, '/p/app', [
+      { idx: 0, type: T.prompt, at: t0 - 60_000, prompt: 'quick' },
+      { idx: 1, type: T.reply, at: t0 - 59_000 },
+    ], t0 - 59_000);
+    ctx.source.boot();
+    expect(ctx.agent()).toMatchObject({ kind: 'main', status: 'idle' });
+    ctx.office.setShells('m1', [tracked('toolu_q', t0 - 61_000, 'agy -p quick')]);
+    for (let i = 0; i < 2; i++) {
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+    }
+    expect(ctx.office.list().filter((a) => a.kind === 'sub')).toEqual([]);
+    expect(ctx.agent()).toMatchObject({ kind: 'main' });
+  });
+
   it('a conversation that started well before the command is not its child', () => {
     const ctx = setup();
     ctx.parent('m1', '/p/app');
@@ -420,6 +545,29 @@ describe('Antigravity source: placeholder coworker', () => {
     } finally {
       load.mockRestore();
     }
+  });
+
+  it("a placeholder under a subagent moves to the main agent when the main takes over the command; no second one", () => {
+    const ctx = setup({ dirs: 'none' });
+    ctx.parent('m1', '/p/app');
+    ctx.office.addSub({ id: 'sub1', parentId: 'm1', sessionId: 's-m1', role: 'Explore', background: false, startedAt: ctx.now() });
+    ctx.source.boot();
+    const bg = tracked('toolu_p', ctx.now(), 'agy -p "x"', true, 'btask_p');
+    ctx.office.setShells('sub1', [bg]);
+    ctx.advance(PLACEHOLDER_DELAY_MS);
+    ctx.poll();
+    expect(ctx.agent('sub1#agy:toolu_p')).toMatchObject({ parentId: 'sub1', status: 'working' });
+    ctx.office.completeSub('sub1');
+    ctx.office.setShells('m1', [bg]);
+    for (let i = 0; i < 2; i++) {
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+    }
+    expect(ctx.agent('sub1#agy:toolu_p')).toMatchObject({ parentId: 'm1', status: 'working' });
+    expect(ctx.office.list().filter((a) => a.provider === 'antigravity').map((a) => a.id)).toEqual(['sub1#agy:toolu_p']);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent('sub1#agy:toolu_p')?.status).toBe('done');
   });
 
   it('without node:sqlite the account is listed with the reason', () => {

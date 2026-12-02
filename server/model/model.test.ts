@@ -332,6 +332,37 @@ describe('Office', () => {
     expect(office.get('s1:x')).not.toHaveProperty('provider');
   });
 
+  it('dropMainQuietly: a main leaves at once, with no notice, and can come back as a sub under the same id', () => {
+    const { office, now } = makeOffice();
+    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working' });
+    office.addMain({ id: 'antigravity-cli:c1', provider: 'antigravity', account: 'antigravity-cli', sessionId: 'c1', cwd: '/p/b', role: 'x', startedAt: now(), status: 'working' });
+    office.commit();
+    expect(office.dropMainQuietly('nope')).toBe(false);
+    expect(office.dropMainQuietly('antigravity-cli:c1')).toBe(true);
+    expect(office.has('antigravity-cli:c1')).toBe(false);
+    office.addSub({ id: 'antigravity-cli:c1', parentId: 'acc:1', sessionId: 'c1', role: 'Antigravity run', background: false, startedAt: now(), provider: 'antigravity', account: 'antigravity-cli' });
+    const out = office.commit();
+    expect(out.notices).toEqual([]);
+    expect(out.snapshot.agents.find((a) => a.id === 'antigravity-cli:c1')).toMatchObject({ kind: 'sub', parentId: 'acc:1', status: 'working', roomId: '/p/a' });
+    // Its room, now empty, goes.
+    expect(out.snapshot.rooms.map((r) => r.id)).toEqual(['/p/a']);
+    // A sub is not a main.
+    expect(office.dropMainQuietly('antigravity-cli:c1')).toBe(false);
+  });
+
+  it('moveSub: a sub moves to another agent of the office (not under itself)', () => {
+    const { office, now } = makeOffice();
+    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working' });
+    office.addSub({ id: 's1:x', parentId: 'acc:1', sessionId: 's1', role: 'Explore', background: false, startedAt: now() });
+    office.addSub({ id: 'c1', parentId: 's1:x', sessionId: 'c1', role: 'Antigravity run', background: true, startedAt: now(), provider: 'antigravity' });
+    expect(office.moveSub('c1', 'acc:1')).toBe(true);
+    expect(office.get('c1')).toMatchObject({ parentId: 'acc:1', roomId: '/p/a' });
+    expect(office.moveSub('c1', 'acc:1')).toBe(true);
+    expect(office.moveSub('c1', 'missing')).toBe(false);
+    expect(office.moveSub('acc:1', 's1:x')).toBe(false);
+    expect(office.moveSub('s1:x', 's1:x')).toBe(false);
+  });
+
   it('rev only changes when something changed', () => {
     const { office } = makeOffice();
     const r1 = office.commit();

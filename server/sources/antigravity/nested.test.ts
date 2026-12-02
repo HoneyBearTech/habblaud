@@ -68,11 +68,21 @@ describe('parent jobs', () => {
       agent({ id: 'm1', roomId: '/p/app', shells: [job('j1', T0, 'agy -p x'), { ...job('mon', T0), kind: 'monitor' }] }),
       agent({ id: 'cx', roomId: '/p/app', provider: 'codex', shells: [job('j2', T0)] }),
       agent({ id: 'gone', roomId: '/p/app', status: 'offline', shells: [job('j3', T0)] }),
-      agent({ id: 'sub', kind: 'sub', parentId: 'm1', roomId: '/p/app', shells: [job('j4', T0)] }),
+      agent({ id: 'sub', kind: 'sub', parentId: 'm1', roomId: '/p/app', sessionId: 's-m1', shells: [job('j4', T0)] }),
     ];
     const list = parentJobs(agents, (r) => (r === '/p/app' ? '/p/app' : undefined));
-    expect(list.map((p) => p.key)).toEqual(['m1|j1', 'sub|j4']);
+    expect(list.map((p) => p.key)).toEqual(['acc|s-m1|j1', 'acc|s-m1|j4']);
     expect(list[0]).toMatchObject({ parentId: 'm1', sessionId: 's-m1', cwd: '/p/app' });
+    expect(list[1]).toMatchObject({ parentId: 'sub', sessionId: 's-m1' });
+  });
+
+  it('the key is the session and the tool_use id: the same whichever agent of the session publishes the command', () => {
+    const bg: ShellJob = { ...job('btask', T0, 'agy -p x'), toolUseId: 'toolu_1', background: true };
+    const bySub = parentJobs([agent({ id: 'sub', kind: 'sub', parentId: 'm1', roomId: '/p/app', sessionId: 's-m1', shells: [bg] })], () => '/p/app');
+    const byMain = parentJobs([agent({ id: 'm1', roomId: '/p/app', shells: [bg] })], () => '/p/app');
+    expect(bySub[0].key).toBe('acc|s-m1|toolu_1');
+    expect(byMain[0].key).toBe(bySub[0].key);
+    expect(byMain[0].parentId).toBe('m1');
   });
 });
 

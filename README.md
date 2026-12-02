@@ -670,7 +670,8 @@ Antigravity account chip is a hollow hexagon in the account's colour and the cha
   on its own. If the command runs `agy` itself (also after `cd ... &&`, `env` or `NAME=value`) but no conversation can
   be seen (for example in Docker without the folder mounted, or without `node:sqlite`), a coworker with the command as
   its title is still shown, without live activity and with the parent's account chip. After Habblaud restarts, a recent
-  conversation of a nested run that already ended may show on its own.
+  conversation of a nested run that already ended may show on its own; one still running moves back under its
+  session as soon as the session's commands are read again.
 - **History:** the conversations of the last 7 days are listed with title, folder and time; opening one shows that
   summary only, without playback.
 - **Not supported:** tokens and cost (the files carry numbers that look like usage, but what they count could not be

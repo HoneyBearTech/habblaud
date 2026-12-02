@@ -671,7 +671,8 @@ O chip da conta do Antigravity é um hexágono vazado na cor da conta e os perso
   sozinha. Se o comando roda o próprio `agy` (também depois de `cd ... &&`, `env` ou `NOME=valor`) mas nenhuma conversa
   aparece (por exemplo no Docker sem a pasta montada, ou sem `node:sqlite`), ainda aparece um colega com o comando como
   título, sem atividade ao vivo e com o chip da conta do pai. Depois que o Habblaud reinicia, uma conversa recente de
-  uma execução aninhada que já terminou pode aparecer sozinha.
+  uma execução aninhada que já terminou pode aparecer sozinha; uma que ainda roda volta para baixo da sessão assim que
+  os comandos da sessão são lidos de novo.
 - **Histórico:** as conversas dos últimos 7 dias aparecem com título, pasta e horário; abrir uma mostra só esse resumo,
   sem reprodução.
 - **Não suportado:** tokens e custo (os arquivos têm números que parecem uso, mas não deu para confirmar o que contam),

@@ -32,8 +32,13 @@ export function stableJobId(job: ShellJob): string {
 
 /** A running shell command of an agent that tracks its shells. */
 export interface ParentJob {
-  /** `<agent id>|<tool_use id>` (stableJobId): stable while the command runs, also when it goes to the background. */
+  /**
+   * `<account>|<session>|<tool_use id>` (stableJobId): stable while the command runs, also when it goes to the
+   * background and when it is published by another agent of the same session (the main agent takes over the
+   * background shells of a subagent that left).
+   */
   key: string;
+  /** The agent that publishes the command now. */
   parentId: string;
   /** The agent's session (for a placeholder coworker). */
   sessionId: string;
@@ -53,7 +58,7 @@ export function parentJobs(agents: readonly AgentInfo[], roomPath: (roomId: stri
     const cwd = roomPath(a.roomId);
     for (const job of a.shells) {
       if (job.kind !== 'shell') continue;
-      const p: ParentJob = { key: `${a.id}|${stableJobId(job)}`, parentId: a.id, sessionId: a.sessionId, job };
+      const p: ParentJob = { key: `${a.account}|${a.sessionId}|${stableJobId(job)}`, parentId: a.id, sessionId: a.sessionId, job };
       if (cwd) p.cwd = cwd;
       out.push(p);
     }

@@ -14,11 +14,15 @@
 // Nested runs (nested.ts): a conversation that matches a running shell command of a session that tracks its shells
 // becomes that agent's coworker (Office.addSub with provider 'antigravity' and the Antigravity account) instead of a
 // main agent. A new conversation is held back for HOLD_MS before it is shown on its own, so a parent whose transcript
-// is a moment late can still claim it (no arrive/leave ghost). Once a coworker, always a coworker: when the command
-// ends it is completed (completeSub) and the conversation is never shown on its own. A command that runs `agy` itself
-// with no conversation matched after PLACEHOLDER_DELAY_MS gets a placeholder coworker (the command as its title, the
-// parent's account, no live activity): this part runs whenever the source is on, also with no Antigravity folder or
-// without node:sqlite.
+// is a moment late can still claim it (no arrive/leave ghost). A conversation already shown on its own that is still
+// working moves under a parent that shows up later (after a restart the parents' commands are read again a moment
+// after the boot): Office.dropMainQuietly, then addSub under the same id. Once a coworker, always a coworker: the link
+// lives apart from the conversation record (CoworkerLink), follows the command when another agent of the session
+// publishes it (Office.moveSub), and when the command ends the coworker is completed (completeSub), even if its file
+// went away; the conversation is never shown on its own again. A command that runs `agy` itself with no conversation
+// matched (or known) after PLACEHOLDER_DELAY_MS gets a placeholder coworker (the command as its title, the parent's
+// account, no live activity): this part runs whenever the source is on, also with no Antigravity folder or without
+// node:sqlite.
 import { watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStatus, SourceInfo } from '../../../shared/types';
@@ -86,12 +90,31 @@ interface Conversation {
   firstSeenAt: number;
   /** First seen after the boot (held back before it shows on its own). */
   fresh: boolean;
-  /** How it is in the office now. */
-  shown?: 'main' | 'sub';
-  /** Command of the parent it joined (`ParentJob.key`). */
-  jobKey?: string;
+  /** Shown in the office as a main agent (a coworker is in AntigravitySource.coworkers instead). */
+  shown?: 'main';
+  /** Highest step idx sent to the office as a main agent. */
+  sentIdx: number;
+}
+
+/**
+ * A conversation that joined a parent's command. Kept apart from the Conversation record, so that the coworker is
+ * completed when the command ends even if the conversation file goes away (and goes on if it comes back).
+ */
+interface CoworkerLink {
+  /** `ParentJob.key` of the command (same session and tool_use id, whichever agent publishes it). */
+  jobKey: string;
+  /** The agent it is a sub of now (moves to the main agent when the subagent that ran the command leaves). */
+  parentId: string;
   /** Highest step idx sent to the office. */
   sentIdx: number;
+  /** The command ended: completed, and never shown again. */
+  done: boolean;
+}
+
+/** A placeholder coworker of a command (no conversation matched). */
+interface Placeholder {
+  subId: string;
+  parentId: string;
 }
 
 export class AntigravitySource implements AgentSource {
@@ -100,10 +123,10 @@ export class AntigravitySource implements AgentSource {
   private entries: readonly AccountEntry[] = [];
   private detected: DetectedAccount[] = [];
   private convs = new Map<string, Conversation>();
-  /** Conversations that joined a parent (key → command key), never shown on their own. */
-  private coworkers = new Map<string, string>();
-  /** Placeholder coworkers by command key → sub id. */
-  private placeholders = new Map<string, string>();
+  /** Conversations that joined a parent (conversation key → link), never shown on their own. */
+  private coworkers = new Map<string, CoworkerLink>();
+  /** Placeholder coworkers by command key. */
+  private placeholders = new Map<string, Placeholder>();
   private dirWatchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private kick: ReturnType<typeof setTimeout> | null = null;
@@ -260,7 +283,7 @@ export class AntigravitySource implements AgentSource {
     }
     for (const [key, c] of [...this.convs]) {
       if (keep.has(key)) continue;
-      this.leave(c, running);
+      this.leave(c);
       this.convs.delete(key);
     }
     this.syncCoworkers(running);
@@ -269,20 +292,20 @@ export class AntigravitySource implements AgentSource {
 
   /** Checked on every poll (not only on the full rescan): written recently, or in the office. */
   private followed(c: Conversation, now: number): boolean {
-    return !!c.shown || (!!c.seen && now - lastWriteOf(c.seen) <= QUIET_WINDOW_MS);
+    return !!c.shown || this.coworkers.get(c.key)?.done === false || (!!c.seen && now - lastWriteOf(c.seen) <= QUIET_WINDOW_MS);
   }
 
   /** One cycle of a conversation: re-read if its files moved, then place it (main, coworker or nothing). */
   private sync(c: Conversation, running: Map<string, ParentJob>, jobs: readonly ParentJob[], now: number, boot: boolean): void {
     const sig = conversationSig(c.acc.dir, c.id);
     if (!sig) {
-      this.leave(c, running);
+      this.leave(c);
       return;
     }
     c.seen = sig;
     const recent = now - lastWriteOf(sig) <= QUIET_WINDOW_MS;
     if (!recent) {
-      this.leave(c, running);
+      this.leave(c);
       delete c.state;
       delete c.readSig;
       return;
@@ -290,12 +313,19 @@ export class AntigravitySource implements AgentSource {
     if (!c.state || !sameSig(c.readSig, sig)) this.read(c);
     const st = c.state;
     if (!st?.cwd) return;
-    if (this.coworkers.has(c.key) || c.shown === 'sub') return; // syncCoworkers takes care of it
+    if (this.coworkers.has(c.key)) return; // syncCoworkers takes care of it
+    const match = matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(sig) }, jobs, this.homes, this.claimedJobs());
     if (c.shown === 'main') {
+      // Shown on its own while its parent's commands were not known yet (e.g. right after a restart, before the
+      // parent's transcript is read again): still running and now matched, it moves under that parent quietly.
+      if (match && this.statusOf(c, now) === 'working' && this.opts.office.dropMainQuietly(c.key)) {
+        delete c.shown;
+        this.joinParent(c, match, now);
+        return;
+      }
       this.toOffice(c, now, !boot);
       return;
     }
-    const match = matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(sig) }, jobs, this.homes, new Set(this.coworkers.values()));
     if (match) {
       this.joinParent(c, match, now);
       return;
@@ -352,7 +382,7 @@ export class AntigravitySource implements AgentSource {
     });
     if (!office.has(c.key)) return;
     c.shown = 'main';
-    this.sendActivities(c, c.key, false);
+    c.sentIdx = this.sendActivities(c.state, c.key, c.sentIdx, false);
     this.toOffice(c, now, live);
   }
 
@@ -365,25 +395,31 @@ export class AntigravitySource implements AgentSource {
       this.enterMain(c, now, live);
       return;
     }
-    this.sendActivities(c, c.key, live);
+    c.sentIdx = this.sendActivities(c.state, c.key, c.sentIdx, live);
     office.setStatus(c.key, this.statusOf(c, now));
     office.applyTranscript(c.key, this.summaryOf(c));
     office.fillWorkingActivity(c.key);
   }
 
-  /** Steps not sent yet go to the agent `id` (live = to the feed too). */
-  private sendActivities(c: Conversation, id: string, live: boolean): void {
-    for (const s of c.state?.activities ?? []) {
-      if (s.idx <= c.sentIdx) continue;
+  /** Steps after `sentIdx` go to the agent `id` (live = to the feed too); returns the new highest idx sent. */
+  private sendActivities(state: ConversationState | undefined, id: string, sentIdx: number, live: boolean): number {
+    for (const s of state?.activities ?? []) {
+      if (s.idx <= sentIdx) continue;
       this.opts.office.addActivity(id, { ...s.activity, id: `${id}#step:${s.idx}` }, true, { feed: live });
     }
-    if (c.state) c.sentIdx = Math.max(c.sentIdx, c.state.lastIdx);
+    return state ? Math.max(sentIdx, state.lastIdx) : sentIdx;
   }
 
-  private leave(c: Conversation, running: Map<string, ParentJob>): void {
-    if (c.shown === 'main') this.opts.office.closeMain(c.key);
-    else if (c.shown === 'sub' && !running.has(c.jobKey ?? '')) this.opts.office.completeSub(c.key);
-    if (c.shown === 'main') delete c.shown;
+  /** A main agent leaves the office (a coworker ends with its command, in syncCoworkers). */
+  private leave(c: Conversation): void {
+    if (c.shown !== 'main') return;
+    this.opts.office.closeMain(c.key);
+    delete c.shown;
+  }
+
+  /** Commands that already have a conversation (preferred less when matching). */
+  private claimedJobs(): Set<string> {
+    return new Set([...this.coworkers.values()].map((l) => l.jobKey));
   }
 
   // ---------------------------------------------------------------- coworkers
@@ -403,50 +439,73 @@ export class AntigravitySource implements AgentSource {
       account: c.acc.id,
     });
     if (!added) return;
-    c.shown = 'sub';
-    c.jobKey = pj.key;
-    c.sentIdx = -1;
-    this.coworkers.set(c.key, pj.key);
-    if (this.coworkers.size > MAX_COWORKERS) {
-      const oldest = this.coworkers.keys().next().value;
-      if (oldest !== undefined && oldest !== c.key) this.coworkers.delete(oldest);
-    }
+    const link: CoworkerLink = { jobKey: pj.key, parentId: pj.parentId, sentIdx: -1, done: false };
+    this.coworkers.set(c.key, link);
+    this.forgetOldCoworkers(c.key);
     // A placeholder for the same command is no longer needed.
     const ph = this.placeholders.get(pj.key);
-    if (ph) office.completeSub(ph, { notify: false });
-    this.sendActivities(c, c.key, false);
+    if (ph) office.completeSub(ph.subId, { notify: false });
+    link.sentIdx = this.sendActivities(st, c.key, link.sentIdx, false);
     office.applyTranscript(c.key, this.summaryOf(c));
   }
 
-  /** Coworkers: new steps while the command runs; completed when it ends. */
+  /** Keeps at most MAX_COWORKERS links: the oldest finished ones go first (never a running one). */
+  private forgetOldCoworkers(keep: string): void {
+    for (const [key, link] of this.coworkers) {
+      if (this.coworkers.size <= MAX_COWORKERS) return;
+      if (link.done && key !== keep) this.coworkers.delete(key);
+    }
+  }
+
+  /**
+   * Coworkers, whether or not their conversation file is still listed: new steps while the command runs; moved to
+   * the agent that publishes the command now (the subagent that ran it left); completed when it ends.
+   */
   private syncCoworkers(running: Map<string, ParentJob>): void {
     const office = this.opts.office;
-    for (const c of this.convs.values()) {
-      if (c.shown !== 'sub') continue;
-      if (!running.has(c.jobKey ?? '') || office.isSubDone(c.key)) {
-        office.completeSub(c.key);
+    for (const [key, link] of this.coworkers) {
+      if (link.done) continue;
+      const pj = running.get(link.jobKey);
+      if (!pj || office.isSubDone(key) || !office.has(key)) {
+        office.completeSub(key);
+        link.done = true;
         continue;
       }
-      this.sendActivities(c, c.key, true);
-      office.applyTranscript(c.key, this.summaryOf(c));
-      office.fillWorkingActivity(c.key);
+      if (pj.parentId !== link.parentId && office.moveSub(key, pj.parentId)) link.parentId = pj.parentId;
+      const c = this.convs.get(key);
+      if (!c?.state) continue;
+      link.sentIdx = this.sendActivities(c.state, key, link.sentIdx, true);
+      office.applyTranscript(key, this.summaryOf(c));
+      office.fillWorkingActivity(key);
     }
+  }
+
+  /** Does a conversation this source knows match the command (then it gets no placeholder)? */
+  private hasConversation(pj: ParentJob): boolean {
+    for (const c of this.convs.values()) {
+      const st = c.state;
+      if (st?.cwd && c.seen && matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(c.seen) }, [pj], this.homes)) return true;
+    }
+    return false;
   }
 
   /** Commands that run `agy` with no conversation matched: a placeholder coworker while they run. */
   private syncPlaceholders(jobs: readonly ParentJob[], running: Map<string, ParentJob>, now: number): void {
     const office = this.opts.office;
-    const matched = new Set(this.coworkers.values());
-    for (const [jobKey, subId] of [...this.placeholders]) {
-      const runs = running.has(jobKey);
-      if (runs && !matched.has(jobKey)) continue;
+    const matched = this.claimedJobs();
+    for (const [jobKey, ph] of [...this.placeholders]) {
+      const pj = running.get(jobKey);
+      if (pj && !matched.has(jobKey)) {
+        if (pj.parentId !== ph.parentId && office.moveSub(ph.subId, pj.parentId)) ph.parentId = pj.parentId;
+        continue;
+      }
       // The command ended (delivered), or a conversation took its place (quietly).
-      office.completeSub(subId, runs ? { notify: false } : {});
-      if (!runs) this.placeholders.delete(jobKey);
+      office.completeSub(ph.subId, pj ? { notify: false } : {});
+      if (!pj) this.placeholders.delete(jobKey);
     }
     for (const pj of jobs) {
       if (this.placeholders.has(pj.key) || matched.has(pj.key) || !runsAgy(pj.job.command)) continue;
-      if (now - pj.job.startedAt < PLACEHOLDER_DELAY_MS) continue;
+      if (now - pj.job.startedAt < PLACEHOLDER_DELAY_MS || this.hasConversation(pj)) continue;
       const id = `${pj.parentId}#agy:${stableJobId(pj.job)}`;
       const added = office.addSub({
         id,
@@ -458,7 +517,7 @@ export class AntigravitySource implements AgentSource {
         startedAt: pj.job.startedAt,
         provider: 'antigravity',
       });
-      if (added) this.placeholders.set(pj.key, id);
+      if (added) this.placeholders.set(pj.key, { subId: id, parentId: pj.parentId });
     }
   }
 
