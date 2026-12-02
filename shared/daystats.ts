@@ -377,7 +377,7 @@ export interface AccountMeta {
 }
 
 /** Tools other than the default one that a stats file may name for an account. */
-const OTHER_PROVIDERS: readonly Provider[] = ['codex', 'copilot'];
+const OTHER_PROVIDERS: readonly Provider[] = ['codex', 'copilot', 'antigravity'];
 
 /** One episode of waiting on you (continuous 'waiting' status of an agent). */
 export interface WaitRecord {

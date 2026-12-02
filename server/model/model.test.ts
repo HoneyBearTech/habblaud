@@ -322,6 +322,16 @@ describe('Office', () => {
     expect(office.get('acc:9')).not.toHaveProperty('provider');
   });
 
+  it('a coworker of another tool keeps its own tool and account; other subagents are unchanged', () => {
+    const { office, now } = makeOffice();
+    office.addMain({ id: 'acc:1', account: 'acc', sessionId: 's1', cwd: '/p/a', role: 'x', startedAt: now(), status: 'working' });
+    office.addSub({ id: 'antigravity-cli:c1', parentId: 'acc:1', sessionId: 'c1', role: 'Antigravity run', background: false, startedAt: now(), provider: 'antigravity', account: 'antigravity-cli' });
+    office.addSub({ id: 's1:x', parentId: 'acc:1', sessionId: 's1', role: 'Explore', background: false, startedAt: now() });
+    expect(office.get('antigravity-cli:c1')).toMatchObject({ kind: 'sub', provider: 'antigravity', account: 'antigravity-cli', roomId: '/p/a', parentId: 'acc:1' });
+    expect(office.get('s1:x')).toMatchObject({ account: 'acc' });
+    expect(office.get('s1:x')).not.toHaveProperty('provider');
+  });
+
   it('rev only changes when something changed', () => {
     const { office } = makeOffice();
     const r1 = office.commit();

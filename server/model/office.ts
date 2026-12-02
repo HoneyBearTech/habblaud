@@ -119,6 +119,13 @@ export interface SubInput {
   title?: string;
   background: boolean;
   startedAt: number;
+  /**
+   * A coworker run by another tool (e.g. an Antigravity run started from a shell command of the parent): its own tool
+   * and account. Absent = the parent's (every subagent of the tool itself). Only another tool is passed here (the
+   * default one is never written, as in AgentInfo.provider).
+   */
+  provider?: Provider;
+  account?: string;
 }
 
 interface AgentRecord {
@@ -602,7 +609,7 @@ export class Office {
       look: person.look,
       role: p.role,
       sessionId: p.sessionId,
-      account: parent.info.account,
+      account: p.account ?? parent.info.account,
       status: 'working',
       recent: [],
       tasks: [],
@@ -612,7 +619,8 @@ export class Office {
       stats: zeroStats(),
       seed: hash32(p.id),
     };
-    if (parent.info.provider) info.provider = parent.info.provider;
+    const provider = p.provider ?? parent.info.provider;
+    if (provider) info.provider = provider;
     if (p.title) info.title = p.title;
     if (p.background) info.background = true;
     this.agents.set(p.id, { info, history: [], turnStart: now });

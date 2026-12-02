@@ -133,6 +133,14 @@ describe('MessageRegistry: sending', () => {
     expect(registry.send({ agentId: MAIN, text: 'hi' })).toEqual({ error: 'unavailable', reason: expect.stringMatching(/left/) });
   });
 
+  it('an Antigravity agent never receives (no deliverer), and its session id never gives a plugin presence', () => {
+    const { office, registry } = setup();
+    office.addMain({ id: 'antigravity-cli:c1', provider: 'antigravity', account: 'antigravity-cli', sessionId: 'c1', cwd: '/p/x', role: 'Main agent (Antigravity)', startedAt: 0, status: 'idle' });
+    expect(registry.inbox({ session: 'c1' })).toEqual([]);
+    expect(registry.canMessage('antigravity-cli:c1')).toBe(false);
+    expect(registry.send({ agentId: 'antigravity-cli:c1', text: 'hi' })).toEqual({ error: 'unavailable', reason: 'messages are not available for Antigravity' });
+  });
+
   it(`at most ${MAX_OPEN} unresolved messages per agent (too-many); resolved ones do not count`, () => {
     const { registry } = setup();
     registry.inbox({ session: SESSION });
