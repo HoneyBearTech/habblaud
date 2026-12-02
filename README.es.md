@@ -684,7 +684,8 @@ etiqueta **ANTIGRAVITY**.
   sesión, ajustes, logs y el resto quedan intactos. Los archivos nunca se abren en su sitio: una conversación que
   cambió se copia a una carpeta temporal privada, se lee allí y la copia se borra enseguida; la carpeta desaparece
   cuando Habblaud se detiene. La lectura necesita el `node:sqlite` incluido en Node (Node 22.13 o más nuevo); sin él
-  Habblaud escribe una línea en el log y muestra solo las ejecuciones anidadas de abajo.
+  Habblaud escribe una línea en el log y muestra solo las ejecuciones anidadas de abajo. Un enlace simbólico solo se
+  sigue si se queda dentro de `conversations/`.
 - **Estado:** trabajando mientras corre un paso o la conversación se escribió en los últimos 5 segundos, inactivo
   cuando el último paso es una respuesta terminada. Una conversación inactiva y sin cambios durante 30 minutos sale de
   la oficina. La primera petición es el título; cada llamada a una herramienta (un comando, un archivo leído o escrito,

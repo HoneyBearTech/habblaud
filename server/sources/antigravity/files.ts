@@ -2,7 +2,9 @@
 // - conversations/<id>.db (one SQLite database per conversation, in WAL mode);
 // - conversations/<id>.db-wal (its write-ahead log, when there is one).
 // Sign-in, settings, logs and every other file of the folder are never opened. Conversation file names are validated
-// (UUID) and every file, with links resolved, has to stay inside the Antigravity folder.
+// (UUID); conversations/, with links resolved, has to be a folder strictly inside the Antigravity folder (never the
+// folder itself), and every file, with links resolved, has to be a regular file inside that conversations/ with the
+// same name (`<uuid>.db` / `<uuid>.db-wal`).
 //
 // The originals are never opened with SQLite: opening a WAL database in place, even read-only, can create side files
 // (-wal, -shm) next to it. A conversation is read from a COPY in a private temporary folder (mkdtemp, 0700): the .db
@@ -35,10 +37,27 @@ export function isAntigravityHome(p: string): boolean {
   }
 }
 
-/** Conversation ids (`<uuid>.db`, as written) in conversations/. Missing folder = []. */
-export function listConversationIds(home: string): string[] {
+/**
+ * Real path of conversations/ when it is a folder strictly inside the (real) Antigravity folder; undefined = missing,
+ * or a link that leads out of the folder or back to the folder itself (`conversations -> .` would reach the sign-in).
+ */
+export function conversationsDir(home: string): string | undefined {
   try {
-    return readdirSync(join(home, CONVERSATIONS_DIR))
+    const root = realpathSync(home);
+    const real = realpathSync(join(home, CONVERSATIONS_DIR));
+    if (!real.startsWith(root + sep)) return undefined;
+    return statSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Conversation ids (`<uuid>.db`, as written) in conversations/. Missing (or refused) folder = []. */
+export function listConversationIds(home: string): string[] {
+  const dir = conversationsDir(home);
+  if (!dir) return [];
+  try {
+    return readdirSync(dir)
       .filter((n) => n.endsWith(DB_EXT))
       .map((n) => n.slice(0, -DB_EXT.length))
       .filter(isConversationId);
@@ -47,12 +66,15 @@ export function listConversationIds(home: string): string[] {
   }
 }
 
-/** The file (with links resolved) if it is a regular file inside the Antigravity folder. */
-export function insideHome(home: string, path: string): string | undefined {
+/**
+ * The file `name` of conversations/ (with links resolved) if it is a regular file directly in the real
+ * conversations/ folder (`dir`) and keeps the same name. A link to another file, even one in the same folder, is
+ * refused.
+ */
+export function insideConversations(dir: string, home: string, name: string): string | undefined {
   try {
-    const root = realpathSync(home);
-    const real = realpathSync(path);
-    if (!real.startsWith(root + sep)) return undefined;
+    const real = realpathSync(join(home, CONVERSATIONS_DIR, name));
+    if (real !== join(dir, name)) return undefined;
     return statSync(real).isFile() ? real : undefined;
   } catch {
     return undefined;
@@ -65,12 +87,14 @@ export interface ConversationFiles {
   wal?: string;
 }
 
-/** Real paths of the conversation's files, checked (valid id, regular files inside the folder); undefined = missing. */
+/** Real paths of the conversation's files, checked (valid id, regular files in conversations/); undefined = missing. */
 export function conversationFiles(home: string, id: string): ConversationFiles | undefined {
   if (!isConversationId(id)) return undefined;
-  const db = insideHome(home, join(home, CONVERSATIONS_DIR, id + DB_EXT));
+  const dir = conversationsDir(home);
+  if (!dir) return undefined;
+  const db = insideConversations(dir, home, id + DB_EXT);
   if (!db) return undefined;
-  const wal = insideHome(home, join(home, CONVERSATIONS_DIR, id + WAL_EXT));
+  const wal = insideConversations(dir, home, id + WAL_EXT);
   return wal ? { db, wal } : { db };
 }
 

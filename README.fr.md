@@ -687,6 +687,7 @@ l'étiquette **ANTIGRAVITY**.
   conversation qui a changé est copiée dans un dossier temporaire privé, lue là et la copie est supprimée aussitôt ; le
   dossier disparaît quand Habblaud s'arrête. La lecture a besoin du `node:sqlite` intégré à Node (Node 22.13 ou plus
   récent) ; sans lui, Habblaud écrit une ligne dans le journal et n'affiche que les exécutions imbriquées ci-dessous.
+  Un lien symbolique n'est suivi que s'il reste dans `conversations/`.
 - **État :** au travail tant qu'une étape tourne ou que la conversation a été écrite dans les 5 dernières secondes,
   inactif quand la dernière étape est une réponse terminée. Une conversation inactive et inchangée pendant 30 minutes
   quitte le bureau. La première demande est le titre ; chaque appel d'outil (une commande, un fichier lu ou écrit, une

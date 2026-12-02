@@ -28,7 +28,7 @@ import { errMsg, log } from '../../log';
 import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
 import { detectAntigravityAccounts } from './accounts';
-import { conversationSig, CONVERSATIONS_DIR, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, sameSig, type FileSig, type SqliteModule } from './files';
+import { conversationSig, CONVERSATIONS_DIR, conversationsDir, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, sameSig, type FileSig, type SqliteModule } from './files';
 import { commandHomes, matchParent, parentJobs, placeholderTitle, runsAgy, type ParentJob } from './nested';
 import { conversationState, decodeTrajectory, type ConversationState } from './steps';
 import { tr } from '../../../shared/i18n';
@@ -236,8 +236,8 @@ export class AntigravitySource implements AgentSource {
       const full = boot || now - acc.scanAt >= RESCAN_MS;
       if (full) {
         acc.scanAt = now;
-        if (isAntigravityHome(acc.dir)) delete acc.error;
-        else acc.error = tr('conversations/ not found');
+        if (conversationsDir(acc.dir)) delete acc.error;
+        else acc.error = isAntigravityHome(acc.dir) ? tr('conversations/ leads outside the Antigravity folder') : tr('conversations/ not found');
       }
       for (const id of listConversationIds(acc.dir)) {
         const key = `${acc.id}:${id}`;

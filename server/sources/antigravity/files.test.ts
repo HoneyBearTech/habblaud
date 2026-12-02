@@ -1,10 +1,10 @@
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { antigravityHome, conversationId, sqlite, T } from '../../test/antigravity-fixtures';
 import { tempDir } from '../../test/fixtures';
-import { conversationFiles, conversationSig, CopyReader, isAntigravityHome, listConversationIds, loadSqlite } from './files';
+import { conversationFiles, conversationsDir, conversationSig, CopyReader, isAntigravityHome, listConversationIds, loadSqlite } from './files';
 
 const C1 = conversationId(1);
 const T0 = Date.now() - 60_000;
@@ -58,6 +58,65 @@ describe('Antigravity folder', () => {
     expect(conversationFiles(h.dir, C1)).toBeUndefined();
     expect(conversationFiles(h.dir, '../x')).toBeUndefined();
     expect(conversationSig(h.dir, C1)).toBeUndefined();
+  });
+
+  it('a file linked to somewhere else in the Antigravity folder (sign-in, another name) is refused', () => {
+    const h = home();
+    writeFileSync(join(h.dir, 'settings.json'), '{}');
+    mkdirSync(join(h.dir, 'other'));
+    h.conversation(conversationId(9), SPEC);
+    copyFileSync(h.pathOf(conversationId(9)), join(h.dir, 'other', `${C1}.db`));
+    // Out of conversations/ but inside the Antigravity folder.
+    symlinkSync(join(h.dir, 'settings.json'), join(h.conversations, `${C1}.db`));
+    expect(conversationFiles(h.dir, C1)).toBeUndefined();
+    rmSync(join(h.conversations, `${C1}.db`));
+    symlinkSync(join(h.dir, 'other', `${C1}.db`), join(h.conversations, `${C1}.db`));
+    expect(conversationFiles(h.dir, C1)).toBeUndefined();
+    // Inside conversations/, but under another name.
+    rmSync(join(h.conversations, `${C1}.db`));
+    symlinkSync(h.pathOf(conversationId(9)), join(h.conversations, `${C1}.db`));
+    expect(conversationFiles(h.dir, C1)).toBeUndefined();
+    // The -wal goes through the same check: a link to the sign-in is dropped, the .db is still read.
+    rmSync(join(h.conversations, `${C1}.db`));
+    h.conversation(C1, SPEC);
+    symlinkSync(join(h.dir, 'settings.json'), `${h.pathOf(C1)}-wal`);
+    expect(conversationFiles(h.dir, C1)).toEqual({ db: realpathSync(h.pathOf(C1)) });
+  });
+
+  it('conversations/ that leads back to the Antigravity folder itself (or out of it) is refused', () => {
+    const h = home();
+    h.conversation(C1, SPEC);
+    const real = join(h.dir, 'real-conversations');
+    renameSync(h.conversations, real);
+    // Inside the folder, but not conversations/ itself: allowed (a link that stays in the folder).
+    symlinkSync(real, h.conversations);
+    expect(conversationsDir(h.dir)).toBe(realpathSync(real));
+    expect(listConversationIds(h.dir)).toEqual([C1]);
+    expect(conversationFiles(h.dir, C1)).toBeDefined();
+    // conversations -> . : the Antigravity folder itself.
+    rmSync(h.conversations);
+    renameSync(join(real, `${C1}.db`), join(h.dir, `${C1}.db`));
+    symlinkSync('.', h.conversations);
+    expect(conversationsDir(h.dir)).toBeUndefined();
+    expect(listConversationIds(h.dir)).toEqual([]);
+    expect(conversationFiles(h.dir, C1)).toBeUndefined();
+    expect(conversationSig(h.dir, C1)).toBeUndefined();
+    // conversations -> the parent folder.
+    rmSync(h.conversations);
+    symlinkSync('..', h.conversations);
+    expect(conversationsDir(h.dir)).toBeUndefined();
+    // conversations -> a folder outside.
+    rmSync(h.conversations);
+    const outside = tmp();
+    renameSync(join(h.dir, `${C1}.db`), join(outside, `${C1}.db`));
+    symlinkSync(outside, h.conversations);
+    expect(conversationsDir(h.dir)).toBeUndefined();
+    expect(listConversationIds(h.dir)).toEqual([]);
+    expect(conversationFiles(h.dir, C1)).toBeUndefined();
+    // A file named conversations: no folder.
+    rmSync(h.conversations);
+    writeFileSync(h.conversations, 'x');
+    expect(conversationsDir(h.dir)).toBeUndefined();
   });
 
   it('node:sqlite is loaded at runtime', () => {

@@ -439,7 +439,9 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   default folder's), else a free one; color not taken by the other accounts. `HABBLAUD_ANTIGRAVITY=0` turns the source
   off (also the nested runs).
 - **What is read** (`sources/antigravity/files.ts`), and nothing else: `conversations/<uuid>.db` and its
-  `conversations/<uuid>.db-wal`, names validated, links resolved and kept inside the folder. Never in place: `CopyReader`
+  `conversations/<uuid>.db-wal`, names validated, links resolved: `conversations/` must be a folder strictly inside the
+  Antigravity folder (never the folder itself), and each file a regular file inside `conversations/` with the same
+  name (`files.ts` `conversationsDir`, `insideConversations`). Never in place: `CopyReader`
   copies the `.db` (and its `-wal`) into a private temporary folder (`mkdtemp`, 0700), opens the copy with `node:sqlite`,
   reads `steps` and `trajectory_metadata_blob` and deletes the copy (and its `-wal`/`-shm`) right away; a copy whose
   files moved while it was taken is taken again (up to 3 times). `stop()` removes the folder. A conversation is re-read
