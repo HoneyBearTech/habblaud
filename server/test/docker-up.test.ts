@@ -24,6 +24,7 @@ import {
   envFileKeys,
   hostTimeZone,
   parseArgs,
+  isStrictlyInside,
   planAntigravityMounts,
   planCodexMounts,
   planCopilotMounts,
@@ -331,6 +332,55 @@ describe('docker-up', () => {
     } finally {
       tmp.cleanup();
     }
+  });
+
+  it('Antigravity: a conversations/ symlink back to the home itself (or above it) is not mounted: never the whole home', () => {
+    const tmp = tempDir('habblaud-docker-up-');
+    try {
+      const a = join(tmp.dir, 'home-a');
+      const b = join(tmp.dir, 'home-b');
+      const c = join(tmp.dir, 'home-c');
+      mkdirSync(a);
+      symlinkSync('.', join(a, 'conversations'), 'dir');
+      mkdirSync(join(b, 'deep'), { recursive: true });
+      symlinkSync('..', join(b, 'deep', 'up'), 'dir');
+      symlinkSync(join(b, 'deep', 'up'), join(b, 'conversations'), 'dir');
+      mkdirSync(c);
+      symlinkSync(tmp.dir, join(c, 'conversations'), 'dir');
+      const agy: DetectedAccount = { id: 'a', provider: 'antigravity', configDir: a, short: 'A', name: 'A', color: '#a77bf3' };
+      const outsideSeen: Array<[string, string]> = [];
+      const mounts = planAntigravityMounts([a, b, c], [agy, { ...agy, id: 'b', configDir: b }, { ...agy, id: 'c', configDir: c }], undefined, (path, home) => outsideSeen.push([path, home]));
+      expect(mounts).toEqual([]);
+      expect(outsideSeen).toEqual([
+        [join(a, 'conversations'), a],
+        [join(b, 'conversations'), b],
+        [join(c, 'conversations'), c],
+      ]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('Antigravity: conversations/ that is a file (or a link to one) is not mounted', () => {
+    const tmp = tempDir('habblaud-docker-up-');
+    try {
+      const a = join(tmp.dir, 'home-a');
+      mkdirSync(a);
+      writeFileSync(join(a, 'conversations'), 'x');
+      const agy: DetectedAccount = { id: 'a', provider: 'antigravity', configDir: a, short: 'A', name: 'A', color: '#a77bf3' };
+      expect(planAntigravityMounts([a], [agy], undefined, () => undefined)).toEqual([]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('isStrictlyInside: inside only, never the folder itself or above it', () => {
+    expect(isStrictlyInside('/h', '/h/conversations')).toBe(true);
+    expect(isStrictlyInside('/h', '/h/..conversations')).toBe(true);
+    expect(isStrictlyInside('/h', '/h')).toBe(false);
+    expect(isStrictlyInside('/h', '/')).toBe(false);
+    expect(isStrictlyInside('/h', '/h2/conversations')).toBe(false);
+    expect(isStrictlyInside('/h/a', '/h/b')).toBe(false);
   });
 
   it('host time zone goes to the container as TZ', () => {

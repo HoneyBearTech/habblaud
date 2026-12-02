@@ -50,7 +50,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
@@ -264,6 +264,12 @@ function isInside(root: string, path: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+/** `path` is inside `root` and is not `root` itself (both already real paths). */
+export function isStrictlyInside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
 /** Real path of an existing regular file, or undefined. */
 function realFile(p: string): string | undefined {
   try {
@@ -341,9 +347,10 @@ export function copilotCreditWarnings(env: NodeJS.ProcessEnv): string[] {
 /**
  * Mounts only conversations/ of each Antigravity folder, in /antigravity/<id>/conversations. `accounts` comes from
  * detectAntigravityAccounts(dirs), in the same order as `dirs`; the id becomes the folder name in the container, so the
- * server in there derives the same id. A home without conversations/ is not mounted. As with Copilot, the source,
- * after realpath, must still be inside the realpath of the home: one that a symlink takes outside it is not mounted
- * (`onOutside` gets the path and the home; by default, a warning line).
+ * server in there derives the same id. A home without conversations/ is not mounted. The source, after realpath, must
+ * be a directory strictly inside the realpath of the home (never the home itself: `conversations -> .` would mount the
+ * sign-in and settings too): one that a symlink takes outside it, or back to the home, is not mounted (`onOutside` gets
+ * the path and the home; by default, a warning line).
  */
 export function planAntigravityMounts(
   dirs: string[],
@@ -362,7 +369,7 @@ export function planAntigravityMounts(
       const path = join(hostDir, sub);
       const source = resolveDir(path);
       if (!source) continue;
-      if (isInside(realHome, source)) binds.push({ source, target: posix.join(mountDir, sub) });
+      if (isStrictlyInside(realHome, source)) binds.push({ source, target: posix.join(mountDir, sub) });
       else onOutside(path, hostDir);
     }
     if (binds.length) out.push({ account, hostDir, mountDir, binds });
