@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccountUsage } from '../../shared/types';
+import { ANTIGRAVITY_USAGE_FILE } from './antigravity-usage';
 import { toEpochMs, usageFromWindows } from './usage';
 
 /** Files larger than this are not from the tap (the tap writes ~250 bytes): ignored. */
@@ -71,7 +72,8 @@ export class StatuslineUsageReader {
     const seen = new Set<string>();
     const out: StatuslineUsage[] = [];
     for (const name of names) {
-      if (!name.endsWith('.json')) continue;
+      // The Antigravity helper's file lives in the same folder; the Antigravity source reads it (antigravity-usage.ts).
+      if (!name.endsWith('.json') || name === ANTIGRAVITY_USAGE_FILE) continue;
       const path = join(this.dir, name);
       let size: number;
       let mtimeMs: number;

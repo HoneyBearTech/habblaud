@@ -4,7 +4,9 @@
 // - 'cache': cachedUsageUtilization written by Claude Code itself (when someone runs /usage);
 // - 'codex': rate_limits from the Codex session files, pushed by the Codex source (AccountsService.setUsage);
 // - 'copilot': AI credits counted from the Copilot session files, pushed by the Copilot source. It is a running count
-//   kept up to date by the source (not a reading that ages), so it never goes "stale".
+//   kept up to date by the source (not a reading that ages), so it never goes "stale";
+// - 'antigravity': the 5h and weekly limits of each model group, written to the usage folder by the helper on the host
+//   (scripts/antigravity-usage.mjs) and pushed by the Antigravity source (antigravity-usage.ts).
 // The source with the most recent numbers always counts (highest fetchedAt). None of them reads credentials
 // or makes network calls: they are only files that Claude Code already writes on the machine.
 import type { AccountInfo, AccountUsage, UsageWindow } from '../../shared/types';
@@ -15,6 +17,7 @@ export type UsageStatus = AccountInfo['usageStatus'];
 /** Numbers older than 30 min are displayed as "outdated". */
 export const STALE_AFTER_MS = 30 * 60_000;
 const WINDOW_KEYS = ['fiveHour', 'sevenDay', 'sevenDayOpus', 'sevenDaySonnet'] as const;
+const GROUP_WINDOW_KEYS = ['fiveHour', 'sevenDay'] as const;
 
 function num(v: unknown): number | undefined {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -82,6 +85,17 @@ export function rollover(usage: AccountUsage, now: number): AccountUsage {
   for (const key of WINDOW_KEYS) {
     const w = usage[key];
     if (w?.resetsAt !== undefined && w.resetsAt <= now) delete out[key];
+  }
+  // Antigravity: the same rule for each model group's windows (the group itself stays, so it keeps its place).
+  if (usage.groups) {
+    out.groups = usage.groups.map((g) => {
+      const next = { ...g };
+      for (const key of GROUP_WINDOW_KEYS) {
+        const w = g[key];
+        if (w?.resetsAt !== undefined && w.resetsAt <= now) delete next[key];
+      }
+      return next;
+    });
   }
   return out;
 }

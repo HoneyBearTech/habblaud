@@ -146,6 +146,21 @@ describe('timeline: Copilot AI credits', () => {
   });
 });
 
+describe('timeline: Antigravity model groups', () => {
+  it('the summary keeps each group\'s 5h and weekly numbers, so replays show the same bars', () => {
+    const groups = [
+      { name: 'Main Models', fiveHour: { utilization: 11.5, resetsAt: T0 + 3_600_000 }, sevenDay: { utilization: 4, resetsAt: T0 + 86_400_000 } },
+      { name: 'Other Models', fiveHour: { utilization: 0 }, sevenDay: { utilization: 0 } },
+    ];
+    const acc: AccountInfo = { ...account('antigravity-cli'), provider: 'antigravity', usage: { source: 'antigravity', fetchedAt: T0, groups } };
+    const f = compactSnapshot(snap([], [], [acc]));
+    expect(f.accounts.get('antigravity-cli')!.usage).toEqual({ source: 'antigravity', groups });
+    const back = toAccountInfo(f.accounts.get('antigravity-cli')!, T0 + 5);
+    expect(back.usage).toEqual({ source: 'antigravity', fetchedAt: T0 + 5, groups });
+    expect(back.usage!.groups![0].fiveHour).not.toBe(groups[0].fiveHour);
+  });
+});
+
 describe('timeline: deltas', () => {
   it('difference applied over the previous state rebuilds the new one', () => {
     const before = compactSnapshot(

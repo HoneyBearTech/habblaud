@@ -299,6 +299,17 @@ export interface CreditUsage {
   resetsAt: number;
 }
 
+/**
+ * One model group of an Antigravity account ('antigravity' usage): its models share a 5-hour and a weekly limit. An
+ * unused limit has no reset time and 0%.
+ */
+export interface UsageGroup {
+  /** Group name as Antigravity reports it (at most 100 characters). */
+  name: string;
+  fiveHour?: UsageWindow;
+  sevenDay?: UsageWindow;
+}
+
 export interface AccountUsage {
   /** 5-hour session. */
   fiveHour?: UsageWindow;
@@ -312,9 +323,11 @@ export interface AccountUsage {
    *   (mod/habblaud, recommended) or by scripts/statusline-tap.mjs (rate_limits field of the statusline);
    * - 'cache': `cachedUsageUtilization` written by Claude Code itself (updates when someone runs /usage);
    * - 'codex': `rate_limits` from the Codex session files (they only refresh while some session is running);
-   * - 'copilot': AI credits counted from the Copilot CLI session files on this computer (`credits`, no windows).
+   * - 'copilot': AI credits counted from the Copilot CLI session files on this computer (`credits`, no windows);
+   * - 'antigravity': written to ~/.habblaud/usage/antigravity-usage.json by the helper on the host
+   *   (scripts/antigravity-usage.mjs, from `agy usage --json`); per model group (`groups`), no top-level windows.
    */
-  source: 'cache' | 'statusline' | 'codex' | 'copilot';
+  source: 'cache' | 'statusline' | 'codex' | 'copilot' | 'antigravity';
   /** Who wrote the file live ('statusline'): the Habblaud mod in Claude Code or the statusline tap. */
   via?: 'mod' | 'tap';
   /**
@@ -329,6 +342,8 @@ export interface AccountUsage {
    * yet (the card says "counting", never "none used").
    */
   counting?: true;
+  /** Antigravity ('antigravity' source): the 5-hour and weekly limits of each model group (at most 8). */
+  groups?: UsageGroup[];
   /** When the numbers were obtained at the origin (epoch ms). */
   fetchedAt: number;
 }

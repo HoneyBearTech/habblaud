@@ -23,15 +23,21 @@
 // matched (or known) after PLACEHOLDER_DELAY_MS gets a placeholder coworker (the command as its title, the parent's
 // account, no live activity): this part runs whenever the source is on, also with no Antigravity folder or without
 // node:sqlite.
+//
+// Usage (opt-in): with the usage folder given, <usageDir>/antigravity-usage.json (written on the host by
+// scripts/antigravity-usage.mjs) is read every USAGE_READ_MS, and only re-parsed when it changes. Its numbers go to the
+// one Antigravity account or, with several, to the one in the standard folder (~/.gemini/antigravity-cli); with several
+// and none there, to none. When the file disappears, the numbers are cleared. This part needs no node:sqlite either.
 import { watch, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AgentStatus, SourceInfo } from '../../../shared/types';
 import type { DetectedAccount } from '../../accounts/detect';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
 import { errMsg, log } from '../../log';
 import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
-import { detectAntigravityAccounts } from './accounts';
+import { AntigravityUsageReader } from '../../accounts/antigravity-usage';
+import { defaultAntigravityHome, detectAntigravityAccounts } from './accounts';
 import { conversationSig, CONVERSATIONS_DIR, conversationsDir, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, removeStaleCopies, sameSig, type FileSig, type SqliteModule } from './files';
 import { commandHomes, matchParent, parentJobs, placeholderTitle, runsAgy, stableJobId, type ParentJob } from './nested';
 import { conversationState, decodeTrajectory, type ConversationState } from './steps';
@@ -45,6 +51,8 @@ export const QUIET_WINDOW_MS = 30 * 60_000;
 export const HOLD_MS = 3_000;
 /** A command running `agy` with no conversation matched for this long gets a placeholder coworker. */
 export const PLACEHOLDER_DELAY_MS = 5_000;
+/** How often the usage file is checked (it is written every 5 minutes at most). */
+export const USAGE_READ_MS = 5_000;
 /** Full stat of every conversation file (the recent ones are checked every poll). */
 const RESCAN_MS = 10_000;
 /** Ids of conversations that became coworkers, kept so they are never shown on their own. */
@@ -69,6 +77,8 @@ export interface AntigravitySourceOptions {
   tmpRoot?: string;
   /** How many coworker links are kept (tests); default MAX_COWORKERS. */
   maxCoworkers?: number;
+  /** Usage folder (HABBLAUD_USAGE_DIR, in Docker the mounted one) with antigravity-usage.json; without it, no usage. */
+  usageDir?: string;
 }
 
 interface AntigravityAccount {
@@ -145,6 +155,9 @@ export class AntigravitySource implements AgentSource {
   private stopped = false;
   /** Why the conversations are not read (no node:sqlite), for sources(). */
   private readonly off?: string;
+  private readonly usageReader?: AntigravityUsageReader;
+  private readonly usageAccount?: string;
+  private usageReadAt = -Infinity;
 
   constructor(private readonly opts: AntigravitySourceOptions) {
     this.now = opts.now ?? Date.now;
@@ -170,6 +183,13 @@ export class AntigravitySource implements AgentSource {
     );
     this.accs = this.entries.filter((e) => dirs.includes(e.dir)).map((e) => ({ id: e.id, dir: e.dir, configDir: e.detected.configDir, scanAt: -Infinity }));
     this.homes = commandHomes(home, this.entries.map((e) => e.detected.configDir));
+    if (opts.usageDir) this.usageReader = new AntigravityUsageReader(opts.usageDir);
+    this.usageAccount = usageAccountOf(this.entries, home);
+  }
+
+  /** The Antigravity account that gets the usage numbers, if any. */
+  usageAccountId(): string | undefined {
+    return this.usageReader ? this.usageAccount : undefined;
   }
 
   /** Antigravity accounts (final ids, in the AccountsService). */
@@ -261,6 +281,7 @@ export class AntigravitySource implements AgentSource {
 
   poll(boot = false): void {
     const now = (this.lastPollAt = this.now());
+    this.syncUsage(now, boot);
     const office = this.opts.office;
     const jobs = parentJobs(office.list(), (roomId) => office.roomPath(roomId));
     const running = new Map(jobs.map((j) => [j.key, j]));
@@ -429,6 +450,19 @@ export class AntigravitySource implements AgentSource {
     return new Set([...this.coworkers.values()].map((l) => l.jobKey));
   }
 
+  // ---------------------------------------------------------------- usage
+
+  /** Every USAGE_READ_MS: the helper's file to the usage account (cleared when the file goes away). */
+  syncUsage(now: number, force = false): void {
+    const id = this.usageAccount;
+    if (!this.usageReader || !id || (!force && now - this.usageReadAt < USAGE_READ_MS)) return;
+    this.usageReadAt = now;
+    const r = this.usageReader.read(now);
+    if (r.state === 'ok') this.opts.accounts.setUsage(id, r.usage);
+    else if (r.state === 'missing') this.opts.accounts.clearUsage(id, 'antigravity');
+    // 'bad' (too big or broken): ignored; the last numbers stay and turn outdated.
+  }
+
   // ---------------------------------------------------------------- coworkers
 
   private joinParent(c: Conversation, pj: ParentJob, now: number): void {
@@ -553,4 +587,18 @@ export class AntigravitySource implements AgentSource {
       // not supported (or the folder doesn't exist yet): polling covers it
     }
   }
+}
+
+/** The standard Antigravity folder, on this machine or (in Docker) the host path the account came with. */
+function isStandardFolder(e: AccountEntry, home: string): boolean {
+  const std = defaultAntigravityHome(home);
+  if (resolve(e.dir) === std || resolve(e.detected.configDir) === std) return true;
+  return /[\\/]\.gemini[\\/]antigravity-cli[\\/]?$/.test(e.detected.configDir);
+}
+
+/** Account for the usage: the only one or, with several, the single one in the standard folder; otherwise none. */
+export function usageAccountOf(entries: readonly AccountEntry[], home: string): string | undefined {
+  if (entries.length === 1) return entries[0].id;
+  const std = entries.filter((e) => isStandardFolder(e, home));
+  return std.length === 1 ? std[0].id : undefined;
 }

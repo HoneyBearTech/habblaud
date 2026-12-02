@@ -27,6 +27,7 @@ export const SOURCE_LABEL: Record<NonNullable<AccountInfo['usage']>['source'], s
   statusline: tr('live (Claude Code statusline)'),
   codex: tr('Codex files'),
   copilot: tr('Copilot files'),
+  antigravity: tr('Antigravity usage helper'),
 };
 
 /** Source to show: the live file may have been written by the Habblaud mod or by the tap. */

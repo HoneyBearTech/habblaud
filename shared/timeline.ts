@@ -13,7 +13,7 @@
 // Only the fields that the world and the interface use to draw go in, with the activity summaries already
 // masked (the same exposure as /api/snapshot): no command, task or transcript detail.
 import type { AppearanceParts } from './appearance';
-import type { AccountInfo, AccountUsage, Activity, ActivityKind, AgentInfo, AgentKind, AgentStatus, OfficeSnapshot, Provider, RoomInfo, ShellJob } from './types';
+import type { AccountInfo, AccountUsage, Activity, ActivityKind, AgentInfo, AgentKind, AgentStatus, OfficeSnapshot, Provider, RoomInfo, ShellJob, UsageGroup } from './types';
 
 export const TIMELINE_VERSION = 1;
 
@@ -75,6 +75,14 @@ export interface TimelineRoom {
   demo?: true;
 }
 
+/** A copy of an Antigravity model group (its windows are copied too, never shared with the snapshot). */
+function copyGroup(g: UsageGroup): UsageGroup {
+  const c: UsageGroup = { name: g.name };
+  if (g.fiveHour) c.fiveHour = { ...g.fiveHour };
+  if (g.sevenDay) c.sevenDay = { ...g.sevenDay };
+  return c;
+}
+
 /** Summarized account: no email, organization or folder; usage without the collection time (it would change with every response). */
 export interface TimelineAccount {
   id: string;
@@ -85,7 +93,7 @@ export interface TimelineAccount {
   color: string;
   plan?: string;
   sessions: number;
-  usage?: Pick<AccountUsage, 'fiveHour' | 'sevenDay' | 'source' | 'noQuota' | 'credits' | 'counting'>;
+  usage?: Pick<AccountUsage, 'fiveHour' | 'sevenDay' | 'source' | 'noQuota' | 'credits' | 'counting' | 'groups'>;
   usageStatus: AccountInfo['usageStatus'];
   demo?: true;
 }
@@ -225,6 +233,7 @@ export function compactAccount(a: AccountInfo, demo = false): TimelineAccount {
     if (a.usage.noQuota) u.noQuota = true;
     if (a.usage.credits) u.credits = { ...a.usage.credits };
     if (a.usage.counting) u.counting = true;
+    if (a.usage.groups) u.groups = a.usage.groups.map(copyGroup);
     out.usage = u;
   }
   if (demo) out.demo = true;
@@ -452,6 +461,7 @@ export function toAccountInfo(a: TimelineAccount, at: number): AccountInfo {
     if (a.usage.noQuota) u.noQuota = true;
     if (a.usage.credits) u.credits = { ...a.usage.credits };
     if (a.usage.counting) u.counting = true;
+    if (a.usage.groups) u.groups = a.usage.groups.map(copyGroup);
     out.usage = u;
   }
   return out;
