@@ -26,7 +26,7 @@ afterEach(() => {
   cleanups = [];
 });
 
-function setup(opts: { sqlite?: null | 'auto'; dirs?: 'none' } = {}) {
+function setup(opts: { sqlite?: null | 'auto'; dirs?: 'none'; maxCoworkers?: number } = {}) {
   const h = antigravityHome();
   cleanups.push(h.cleanup);
   const tmp = tempDir('habblaud-agy-src-');
@@ -55,6 +55,7 @@ function setup(opts: { sqlite?: null | 'auto'; dirs?: 'none' } = {}) {
     watch: false,
     ...(opts.sqlite === 'auto' ? {} : { sqlite: opts.sqlite === null ? null : sqlite }),
     tmpRoot: tmp.dir,
+    ...(opts.maxCoworkers === undefined ? {} : { maxCoworkers: opts.maxCoworkers }),
   });
   cleanups.unshift(() => source.stop());
   return {
@@ -419,6 +420,36 @@ describe.skipIf(!HAS_SQLITE)('Antigravity source: nested runs (coworkers)', () =
     ctx.office.setShells('m1', []);
     ctx.poll();
     expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it('a finished coworker whose link was dropped (cap) is never shown on its own while its conversation is recent', () => {
+    const ctx = setup({ maxCoworkers: 1 });
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    ctx.office.setShells('m1', [tracked('toolu_1', ctx.now(), 'agy -p one')]);
+    ctx.advance(1_000);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'one' }]);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', status: 'working' });
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+    // A second run finishes the cap: the first, finished link is dropped.
+    ctx.advance(60_000);
+    ctx.office.setShells('m1', [tracked('toolu_2', ctx.now(), 'agy -p two')]);
+    ctx.advance(1_000);
+    ctx.write(C2, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'two' }]);
+    ctx.poll();
+    expect(ctx.agent(`${ACC}:${C2}`)).toMatchObject({ kind: 'sub', status: 'working' });
+    // The first conversation is still recent (and written again): never a main agent, never a coworker again.
+    ctx.h.addSteps(C1, [{ idx: 1, type: T.reply, at: ctx.now() }]);
+    ctx.h.touch(C1, ctx.now());
+    for (let i = 0; i < 3; i++) {
+      ctx.advance(HOLD_MS);
+      ctx.poll();
+    }
+    expect(ctx.office.list().filter((a) => a.kind === 'main').map((a) => a.id)).toEqual(['m1']);
+    expect(ctx.office.list().filter((a) => a.id === KEY && a.status !== 'done')).toEqual([]);
   });
 
   it("a subagent's background command taken over by the main agent keeps its coworker (moved to the main agent)", () => {

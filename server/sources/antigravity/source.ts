@@ -67,6 +67,8 @@ export interface AntigravitySourceOptions {
   sqlite?: SqliteModule | null;
   /** Where the private temporary folder goes (tests). */
   tmpRoot?: string;
+  /** How many coworker links are kept (tests); default MAX_COWORKERS. */
+  maxCoworkers?: number;
 }
 
 interface AntigravityAccount {
@@ -92,6 +94,11 @@ interface Conversation {
   fresh: boolean;
   /** Shown in the office as a main agent (a coworker is in AntigravitySource.coworkers instead). */
   shown?: 'main';
+  /**
+   * `ParentJob.key` of the command it joined: a coworker, never shown on its own, as long as this record lives (also
+   * once its CoworkerLink was dropped to keep at most MAX_COWORKERS).
+   */
+  coworkerOf?: string;
   /** Highest step idx sent to the office as a main agent. */
   sentIdx: number;
 }
@@ -313,7 +320,7 @@ export class AntigravitySource implements AgentSource {
     if (!c.state || !sameSig(c.readSig, sig)) this.read(c);
     const st = c.state;
     if (!st?.cwd) return;
-    if (this.coworkers.has(c.key)) return; // syncCoworkers takes care of it
+    if (c.coworkerOf !== undefined || this.coworkers.has(c.key)) return; // syncCoworkers takes care of it
     const match = matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(sig) }, jobs, this.homes, this.claimedJobs());
     if (c.shown === 'main') {
       // Shown on its own while its parent's commands were not known yet (e.g. right after a restart, before the
@@ -441,6 +448,7 @@ export class AntigravitySource implements AgentSource {
     if (!added) return;
     const link: CoworkerLink = { jobKey: pj.key, parentId: pj.parentId, sentIdx: -1, done: false };
     this.coworkers.set(c.key, link);
+    c.coworkerOf = pj.key;
     this.forgetOldCoworkers(c.key);
     // A placeholder for the same command is no longer needed.
     const ph = this.placeholders.get(pj.key);
@@ -449,10 +457,14 @@ export class AntigravitySource implements AgentSource {
     office.applyTranscript(c.key, this.summaryOf(c));
   }
 
-  /** Keeps at most MAX_COWORKERS links: the oldest finished ones go first (never a running one). */
+  /**
+   * Keeps at most MAX_COWORKERS links: the oldest finished ones go first (never a running one). A conversation still
+   * listed stays a coworker through its record (Conversation.coworkerOf).
+   */
   private forgetOldCoworkers(keep: string): void {
+    const max = this.opts.maxCoworkers ?? MAX_COWORKERS;
     for (const [key, link] of this.coworkers) {
-      if (this.coworkers.size <= MAX_COWORKERS) return;
+      if (this.coworkers.size <= max) return;
       if (link.done && key !== keep) this.coworkers.delete(key);
     }
   }
@@ -486,7 +498,7 @@ export class AntigravitySource implements AgentSource {
    */
   private hasConversation(pj: ParentJob): boolean {
     for (const c of this.convs.values()) {
-      const linked = this.coworkers.get(c.key)?.jobKey;
+      const linked = this.coworkers.get(c.key)?.jobKey ?? c.coworkerOf;
       if (linked !== undefined && linked !== pj.key) continue;
       const st = c.state;
       if (st?.cwd && c.seen && matchParent({ cwd: st.cwd, startedAt: st.startedAt ?? lastWriteOf(c.seen) }, [pj], this.homes)) return true;
