@@ -378,6 +378,16 @@ describe('GET /api/mod/summary (Claude Code mod)', () => {
     expect((await summary('?account=.claude')).agents).toBe(4);
   });
 
+  it('?account&session: a coworker on another account (Antigravity run) still belongs to its parent session', async () => {
+    const parent = env.office.list().find((a) => a.kind === 'main' && a.sessionId === 's1' && a.status === 'working')!;
+    env.office.addSub({ id: 'antigravity-cli:c1', parentId: parent.id, sessionId: 'c1', role: 'Antigravity run', background: false, startedAt: Date.now(), provider: 'antigravity', account: 'antigravity-cli' });
+    expect(env.office.get('antigravity-cli:c1')).toMatchObject({ provider: 'antigravity', account: 'antigravity-cli', status: 'working' });
+    const s = await summary(`?account=${encodeURIComponent(parent.account)}&session=s1`);
+    expect(s).toMatchObject({ agents: 2, working: 0 });
+    // Another session's coworker is not its own.
+    expect((await summary(`?account=${encodeURIComponent(parent.account)}&session=s2`)).agents).toBe(4);
+  });
+
   it('answerable = there is a permission request to answer from the office', async () => {
     perms.set('.claude:2', { id: 'p1', tool: 'Bash', title: 'Bash(npm test)', text: 'Running the tests', icon: '🧪', createdAt: Date.now(), expiresAt: Date.now() + 300_000 });
     env.office.markDirty();
