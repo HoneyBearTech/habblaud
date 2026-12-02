@@ -21,9 +21,18 @@ import { normalizeCwd } from '../../model/rooms';
 /** How much earlier than the command a conversation may start and still be its child. */
 export const START_SLACK_MS = 5_000;
 
+/**
+ * Id of a shell command that stays the same while it runs: the tool_use id. `ShellJob.id` turns from the tool_use id
+ * into the background task id when the command goes to the background (run_in_background, or sent there mid-run), so
+ * a link keyed on it would see the command "end" while it still runs.
+ */
+export function stableJobId(job: ShellJob): string {
+  return job.toolUseId ?? job.id;
+}
+
 /** A running shell command of an agent that tracks its shells. */
 export interface ParentJob {
-  /** `<agent id>|<job id>`: stable while the command runs. */
+  /** `<agent id>|<tool_use id>` (stableJobId): stable while the command runs, also when it goes to the background. */
   key: string;
   parentId: string;
   /** The agent's session (for a placeholder coworker). */
@@ -44,7 +53,7 @@ export function parentJobs(agents: readonly AgentInfo[], roomPath: (roomId: stri
     const cwd = roomPath(a.roomId);
     for (const job of a.shells) {
       if (job.kind !== 'shell') continue;
-      const p: ParentJob = { key: `${a.id}|${job.id}`, parentId: a.id, sessionId: a.sessionId, job };
+      const p: ParentJob = { key: `${a.id}|${stableJobId(job)}`, parentId: a.id, sessionId: a.sessionId, job };
       if (cwd) p.cwd = cwd;
       out.push(p);
     }

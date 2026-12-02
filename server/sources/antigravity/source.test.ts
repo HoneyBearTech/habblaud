@@ -92,6 +92,11 @@ function job(id: string, startedAt: number, command?: string): ShellJob {
   return j;
 }
 
+/** A command as sources/shells.ts publishes it: the id is the tool_use id until a background task id replaces it. */
+function tracked(toolUseId: string, startedAt: number, command: string, background = false, taskId?: string): ShellJob {
+  return { ...job(taskId ?? toolUseId, startedAt, command), toolUseId, background };
+}
+
 function fingerprint(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of readdirSync(dir).sort()) {
@@ -279,6 +284,64 @@ describe('Antigravity source: nested runs (coworkers)', () => {
     expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 's-m1:a1', provider: 'antigravity' });
   });
 
+  it('a foreground command sent to the background mid-run (its id becomes the task id) keeps its coworker working', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    const cmd = 'agy -p "long review"';
+    ctx.office.setShells('m1', [tracked('toolu_fg', t0, cmd)]);
+    ctx.advance(1_000);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'long review' }]);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working' });
+    // Sent to the background: the published id turns into the task id; the tool_use id stays.
+    ctx.office.setShells('m1', [tracked('toolu_fg', t0, cmd, true, 'btask1')]);
+    for (let i = 0; i < 3; i++) {
+      ctx.advance(1_000);
+      ctx.poll();
+      expect(ctx.agent()?.status).toBe('working');
+    }
+    ctx.h.addSteps(C1, [{ idx: 1, type: T.tool, at: ctx.now(), tool: { name: 'run_command', args: { CommandLine: 'npm test' } } }]);
+    ctx.h.touch(C1, ctx.now() + 1);
+    ctx.advance(1_000);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ status: 'working', activity: { tool: 'Bash', kind: 'test' } });
+    // No placeholder was added for the same command.
+    ctx.advance(PLACEHOLDER_DELAY_MS);
+    ctx.poll();
+    expect(ctx.office.list().filter((a) => a.kind === 'sub').map((a) => a.id)).toEqual([KEY]);
+    // Only the real end of the command finishes it.
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
+  it('run_in_background whose tool_result (task id, later start) arrives after the match keeps its coworker working', () => {
+    const ctx = setup();
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    const cmd = 'agy -p "check it"';
+    ctx.office.setShells('m1', [tracked('toolu_bg', t0, cmd, true)]);
+    ctx.advance(500);
+    ctx.write(C1, '/p/app', [{ idx: 0, type: T.prompt, at: ctx.now(), prompt: 'check it' }]);
+    ctx.poll();
+    expect(ctx.agent()).toMatchObject({ kind: 'sub', parentId: 'm1', status: 'working' });
+    // The tool_result: the task id replaces the id and the start moves to the launch.
+    ctx.advance(2_000);
+    ctx.office.setShells('m1', [tracked('toolu_bg', t0 + 2_000, cmd, true, 'btask2')]);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('working');
+    ctx.advance(PLACEHOLDER_DELAY_MS);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('working');
+    expect(ctx.office.list().filter((a) => a.kind === 'sub').map((a) => a.id)).toEqual([KEY]);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent()?.status).toBe('done');
+  });
+
   it('a conversation that started well before the command is not its child', () => {
     const ctx = setup();
     ctx.parent('m1', '/p/app');
@@ -311,6 +374,28 @@ describe('Antigravity source: placeholder coworker', () => {
       expect(ctx.agent('m1#agy:j1')?.status).toBe('done');
     });
   }
+
+  it('a placeholder survives its command going to the background (same coworker, not done, not added again)', () => {
+    const ctx = setup({ dirs: 'none' });
+    ctx.parent('m1', '/p/app');
+    ctx.source.boot();
+    const t0 = ctx.now();
+    const cmd = 'agy -p "check the build"';
+    ctx.office.setShells('m1', [tracked('toolu_ph', t0, cmd)]);
+    ctx.advance(PLACEHOLDER_DELAY_MS);
+    ctx.poll();
+    expect(ctx.agent('m1#agy:toolu_ph')?.status).toBe('working');
+    ctx.office.setShells('m1', [tracked('toolu_ph', t0, cmd, true, 'btask3')]);
+    for (let i = 0; i < 3; i++) {
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+    }
+    expect(ctx.agent('m1#agy:toolu_ph')?.status).toBe('working');
+    expect(ctx.office.list().filter((a) => a.kind === 'sub').map((a) => a.id)).toEqual(['m1#agy:toolu_ph']);
+    ctx.office.setShells('m1', []);
+    ctx.poll();
+    expect(ctx.agent('m1#agy:toolu_ph')?.status).toBe('done');
+  });
 
   it('without node:sqlite the account is listed with the reason', () => {
     const ctx = setup({ sqlite: null });

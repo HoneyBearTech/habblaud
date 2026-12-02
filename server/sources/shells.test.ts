@@ -33,11 +33,12 @@ describe('ShellTracker', () => {
     const s = new ShellTracker();
     s.start('main', bash('toolu_1', T0));
     expect(s.list().map(toShellJob)).toEqual([
-      { id: 'toolu_1', label: 'Run the complete suite', command: 'vendor/bin/phpunit', startedAt: T0, background: true, kind: 'shell' },
+      { id: 'toolu_1', toolUseId: 'toolu_1', label: 'Run the complete suite', command: 'vendor/bin/phpunit', startedAt: T0, background: true, kind: 'shell' },
     ]);
     // The command actually starts at launch (after a possible approval).
     s.result('toolu_1', { taskId: 'bo0ov3q3l', error: false, at: T0 + 4_000 });
-    expect(s.list().map(toShellJob)[0]).toMatchObject({ id: 'bo0ov3q3l', startedAt: T0 + 4_000 });
+    // The task id becomes the id; the tool_use id stays, as the command's stable key.
+    expect(s.list().map(toShellJob)[0]).toMatchObject({ id: 'bo0ov3q3l', toolUseId: 'toolu_1', startedAt: T0 + 4_000 });
     expect(s.hasBackgroundShell(T0 + 60_000)).toBe(true);
     const fin = s.notify({ taskId: 'bo0ov3q3l', status: 'completed', summary: 'ok (exit code 0)', at: T0 + 480_000 });
     expect(fin).toMatchObject({ outcome: 'ok', at: T0 + 480_000, job: { owner: 'main', label: 'Run the complete suite' } });

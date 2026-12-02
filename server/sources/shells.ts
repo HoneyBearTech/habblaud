@@ -332,7 +332,7 @@ export class ShellTracker {
 
 /** Published ShellJob (without the internal fields). */
 export function toShellJob(j: TrackedShell): ShellJob {
-  const job: ShellJob = { id: j.taskId ?? j.toolUseId, label: j.label, startedAt: j.startedAt, background: j.background, kind: j.kind };
+  const job: ShellJob = { id: j.taskId ?? j.toolUseId, toolUseId: j.toolUseId, label: j.label, startedAt: j.startedAt, background: j.background, kind: j.kind };
   if (j.command) job.command = j.command;
   return job;
 }

@@ -465,12 +465,14 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   command's start to the end of the approval wait) and its folder is the agent's room folder or appears in the command
   text (`~`, `$HOME`, `${HOME}` written out with the server's home and each Antigravity folder's owner). Best match: by
   command text, then a command that started before the conversation, then one with no conversation yet, then the most
-  recent. The coworker is `office.addSub` with `provider: 'antigravity'` and the Antigravity account
+  recent. Commands are keyed by their tool_use id (`ShellJob.toolUseId`), which, unlike `ShellJob.id`, stays the same
+  when the command goes to the background and its task id arrives, so the link and the placeholder survive that. The
+  coworker is `office.addSub` with `provider: 'antigravity'` and the Antigravity account
   (`SubInput.provider`/`account`, optional; other subagents unchanged). A new conversation (seen after the boot) is held
   for 3 s before `addMain`, so a parent whose transcript is late can still claim it (no arrive/leave ghost). Once a
   coworker, always a coworker (ids kept in memory): when the command leaves the list it is `completeSub` and the
   conversation is never shown as a main. A command that runs `agy` itself (after `cd ... &&`, `env`, `NAME=value` or a
-  path too) with no conversation matched after 5 s gets a placeholder coworker (`<parentId>#agy:<jobId>`, the command
+  path too) with no conversation matched after 5 s gets a placeholder coworker (`<parentId>#agy:<toolUseId>`, the command
   as title, the parent's account, no live activity), completed quietly if a conversation matches later. This part runs
   whenever the source is on, also with no folder or without `node:sqlite`. `ShellJob.command` is capped at 300
   characters (`shared/activity.ts`, `MAX_DETAIL`): a folder written after that only matches as the agent's own folder.

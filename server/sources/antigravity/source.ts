@@ -29,7 +29,7 @@ import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
 import { detectAntigravityAccounts } from './accounts';
 import { conversationSig, CONVERSATIONS_DIR, conversationsDir, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, sameSig, type FileSig, type SqliteModule } from './files';
-import { commandHomes, matchParent, parentJobs, placeholderTitle, runsAgy, type ParentJob } from './nested';
+import { commandHomes, matchParent, parentJobs, placeholderTitle, runsAgy, stableJobId, type ParentJob } from './nested';
 import { conversationState, decodeTrajectory, type ConversationState } from './steps';
 import { tr } from '../../../shared/i18n';
 
@@ -443,7 +443,7 @@ export class AntigravitySource implements AgentSource {
     for (const pj of jobs) {
       if (this.placeholders.has(pj.key) || matched.has(pj.key) || !runsAgy(pj.job.command)) continue;
       if (now - pj.job.startedAt < PLACEHOLDER_DELAY_MS) continue;
-      const id = `${pj.parentId}#agy:${pj.job.id}`;
+      const id = `${pj.parentId}#agy:${stableJobId(pj.job)}`;
       const added = office.addSub({
         id,
         parentId: pj.parentId,
