@@ -159,6 +159,8 @@ export function loadSqlite(): SqliteModule | undefined {
 
 /** Name of the private temporary folders: `habblaud-antigravity-<pid>-XXXXXX`. */
 export const TMP_PREFIX = 'habblaud-antigravity-';
+/** The exact name mkdtemp gives a private temporary folder (`<pid>-` and six letters or digits after the prefix). */
+const TMP_NAME = new RegExp(`^${TMP_PREFIX}(\\d+)-[A-Za-z0-9]{6}$`);
 /** A conversation whose .db and -wal together are larger than this is not copied (Docker's /tmp is a 64 MB tmpfs). */
 export const MAX_CONVERSATION_BYTES = 48 * 1024 * 1024;
 /** Step rows read from a copy: the first prompt (the title) and the latest ones (activity line and status). */
@@ -343,9 +345,10 @@ function pidAlive(pid: number): boolean {
 }
 
 /**
- * Removes the private temporary folders (`habblaud-antigravity-*` in `tmpRoot`) that an earlier Habblaud left behind
- * when it was killed before stop(): only real folders (not links) owned by this user, and not the folder of a
- * Habblaud that is still running (the pid in the name). Returns the removed paths.
+ * Removes the private temporary folders (`habblaud-antigravity-<pid>-XXXXXX` in `tmpRoot`) that an earlier Habblaud
+ * left behind when it was killed before stop(): only names of exactly that shape (any other name is left alone), only
+ * real folders (not links) owned by this user, and not the folder of a Habblaud that is still running (the pid in the
+ * name). Returns the removed paths.
  */
 export function removeStaleCopies(tmpRoot: string = tmpdir(), alive: (pid: number) => boolean = pidAlive): string[] {
   const uid = process.getuid?.();
@@ -357,9 +360,8 @@ export function removeStaleCopies(tmpRoot: string = tmpdir(), alive: (pid: numbe
     return out;
   }
   for (const name of names) {
-    if (!name.startsWith(TMP_PREFIX)) continue;
-    const pid = /^(\d+)-/.exec(name.slice(TMP_PREFIX.length))?.[1];
-    if (pid !== undefined && alive(Number(pid))) continue;
+    const pid = TMP_NAME.exec(name)?.[1];
+    if (pid === undefined || alive(Number(pid))) continue;
     const path = join(tmpRoot, name);
     try {
       const st = lstatSync(path);

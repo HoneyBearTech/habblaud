@@ -448,10 +448,11 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   files moved while it was taken is taken again (up to 3 times). A conversation whose `.db` and `-wal` add up to more
   than 48 MB is not copied (one warning per conversation; Docker's `/tmp` is a 64 MB tmpfs). `stop()` removes the
   folder; `start()` removes the folders of a Habblaud that was killed (`removeStaleCopies`: this user's real folders
-  whose pid no longer runs). A conversation is re-read only when the size or change time of its `.db` or `-wal`
-  moved; a failed read (not a database, another schema, files that keep moving, too large) is not tried again until
-  they move. `node:sqlite` is loaded at runtime (`process.getBuiltinModule`), and only when there is an Antigravity
-  folder (no ExperimentalWarning for those without one): where it is missing (Node 22.12 without a flag) the source
+  named exactly `habblaud-antigravity-<pid>-XXXXXX` whose pid no longer runs; any other name is left alone). A
+  conversation is re-read only when the size or change time of its `.db` or `-wal` moved; a failed read (not a
+  database, another schema, files that keep moving, too large) is not tried again until they move. `node:sqlite` is
+  loaded at runtime (`process.getBuiltinModule`), and only when there is an Antigravity folder (no ExperimentalWarning
+  for those without one): where it is missing (Node 22.12 without a flag) the source
   logs one line, reads nothing and keeps only the placeholder coworkers below.
 - **Steps** (`sources/antigravity/steps.ts`): a small protobuf walker (varint and length-delimited records; an unknown
   wire type or a bad length drops the record, never an error). `step_type` 14 = prompt (text in `step_payload` 19.2:

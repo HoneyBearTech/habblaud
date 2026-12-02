@@ -272,7 +272,8 @@ describe.skipIf(!HAS_SQLITE)('reading copies', () => {
     const reader = new CopyReader(sqlite, tmp());
     reader.read(h.dir, C1);
     const folder = reader.folder()!;
-    expect(basename(folder).startsWith(`habblaud-antigravity-${process.pid}-`)).toBe(true);
+    // Exactly the shape removeStaleCopies looks for.
+    expect(basename(folder)).toMatch(new RegExp(`^habblaud-antigravity-${process.pid}-[A-Za-z0-9]{6}$`));
     rmSync(folder, { recursive: true });
     h.addSteps(C1, [{ idx: 1, type: T.reply, at: T0 + 1_000 }]);
     expect(reader.read(h.dir, C1)?.rows).toHaveLength(2);
@@ -290,7 +291,7 @@ describe.skipIf(!HAS_SQLITE)('reading copies', () => {
 });
 
 describe('leftovers of an earlier run', () => {
-  it('removes the temporary folders of a Habblaud that is gone; keeps running ones, links, files and others', () => {
+  it('removes only the temporary folders of a Habblaud that is gone, by their exact name; leaves every other name', () => {
     const root = tmp();
     const target = tmp();
     const mk = (name: string) => {
@@ -298,15 +299,29 @@ describe('leftovers of an earlier run', () => {
       writeFileSync(join(root, name, '1.db'), 'x');
     };
     mk('habblaud-antigravity-999999-AbC123');
-    mk('habblaud-antigravity-Xy9z00');
     mk(`habblaud-antigravity-${process.pid}-live01`);
-    mk('habblaud-other');
-    symlinkSync(target, join(root, 'habblaud-antigravity-777-link'));
-    writeFileSync(join(root, 'habblaud-antigravity-888-file'), 'x');
+    // Not the shape this version creates: left alone, whatever is inside.
+    const others = [
+      'habblaud-antigravity-Xy9z00',
+      'habblaud-antigravity-notes',
+      'habblaud-antigravity-999999-notes-backup',
+      'habblaud-antigravity-999999-AbC12',
+      'habblaud-antigravity-999999-AbC1234',
+      'habblaud-antigravity-999999-AbC_12',
+      'habblaud-antigravity--AbC123',
+      'habblaud-antigravity-12x-AbC123',
+      'habblaud-other',
+    ];
+    for (const name of others) mk(name);
+    symlinkSync(target, join(root, 'habblaud-antigravity-777-link01'));
+    writeFileSync(join(root, 'habblaud-antigravity-888-file01'), 'x');
     writeFileSync(join(target, 'keep'), 'x');
     const removed = removeStaleCopies(root, (pid) => pid === process.pid);
-    expect(removed.map((p) => basename(p)).sort()).toEqual(['habblaud-antigravity-999999-AbC123', 'habblaud-antigravity-Xy9z00']);
-    expect(readdirSync(root).sort()).toEqual([`habblaud-antigravity-${process.pid}-live01`, 'habblaud-antigravity-777-link', 'habblaud-antigravity-888-file', 'habblaud-other']);
+    expect(removed.map((p) => basename(p))).toEqual(['habblaud-antigravity-999999-AbC123']);
+    expect(readdirSync(root).sort()).toEqual(
+      [`habblaud-antigravity-${process.pid}-live01`, 'habblaud-antigravity-777-link01', 'habblaud-antigravity-888-file01', ...others].sort(),
+    );
+    for (const name of others) expect(readdirSync(join(root, name))).toEqual(['1.db']);
     expect(readdirSync(target)).toEqual(['keep']);
     expect(removeStaleCopies(join(root, 'missing'))).toEqual([]);
   });
