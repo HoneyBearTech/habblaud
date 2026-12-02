@@ -94,8 +94,11 @@ function between(rng: () => number, a: number, b: number): number {
   return a + rng() * (b - a);
 }
 
-/** What defines a character's appearance (changes when the character is edited). */
-const lookSig = (a: AgentInfo): string => `${a.seed}|${a.look}|${partsKey(a.parts)}`;
+/**
+ * What defines a character's appearance (changes when the character is edited, or when a main agent comes back under
+ * the same id as a subagent: the subagent lanyard).
+ */
+const lookSig = (a: AgentInfo): string => `${a.kind}|${a.seed}|${a.look}|${partsKey(a.parts)}`;
 
 export class Sim {
   readonly chars = new Map<string, Character>();
