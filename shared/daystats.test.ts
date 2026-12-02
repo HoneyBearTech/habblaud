@@ -363,6 +363,24 @@ describe('day file', () => {
     expect(back[0].waits[0].open).toBe(true);
   });
 
+  it('an Antigravity account keeps its provider through the saved day file; an unknown provider is dropped', () => {
+    const { book, tracker } = setup();
+    const accounts = [
+      { id: 'antigravity-cli', name: 'Antigravity A', short: 'A', color: '#a77bf3', provider: 'antigravity' as const },
+      { id: 'copilot-home', name: 'Copilot P', short: 'P', color: '#6e7681', provider: 'copilot' as const },
+    ];
+    const agents = [agent({ id: 'g', account: 'antigravity-cli', provider: 'antigravity' }), agent({ id: 'p', account: 'copilot-home', provider: 'copilot', roomId: '/p/api' })];
+    tracker.observe({ agents, rooms: ROOMS, accounts }, T0);
+    tracker.observe({ agents, rooms: ROOMS, accounts }, T0 + MIN);
+    const back = book.list().map((d) => parseDayFile(JSON.parse(JSON.stringify(d.toFile())), d.key)!);
+    expect(back[0].accounts.get('antigravity-cli')).toEqual({ name: 'Antigravity A', short: 'A', color: '#a77bf3', provider: 'antigravity' });
+    expect(back[0].accounts.get('copilot-home')?.provider).toBe('copilot');
+    const q = queryDay(back, DAY, 'UTC', T0 + H);
+    expect(q.accounts.find((a) => a.id === 'antigravity-cli')).toMatchObject({ provider: 'antigravity' });
+    const odd = parseDayFile({ version: 1, hours: [], accounts: [['x', { name: 'X', short: 'X', color: '#000000', provider: 'elsewhere' }]] }, DAY)!;
+    expect(odd.accounts.get('x')).toEqual({ name: 'X', short: 'X', color: '#000000' });
+  });
+
   it('strange file: unknown version is rejected and garbage is sanitized', () => {
     expect(parseDayFile(null, DAY)).toBeNull();
     expect(parseDayFile({ version: 2, hours: [] }, DAY)).toBeNull();
