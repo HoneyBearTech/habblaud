@@ -518,7 +518,7 @@ describe('ClaudeWatcher — waiting for the shell', () => {
     c.watcher.boot();
     const id = '.claude:700';
     expect(c.agent(id)!.shells).toEqual([
-      { id: 'bo0ov3q3l', label: 'Run the complete suite', command: 'vendor/bin/phpunit --group cms', startedAt: t0 - 9_500, background: true, kind: 'shell' },
+      { id: 'bo0ov3q3l', toolUseId: 'toolu_bg', label: 'Run the complete suite', command: 'vendor/bin/phpunit --group cms', startedAt: t0 - 9_500, background: true, kind: 'shell' },
     ]);
 
     c.openSession(700, 'sess-s', { status: 'shell' });
@@ -642,7 +642,7 @@ describe('ClaudeWatcher — waiting for the shell', () => {
     c.openSession(740, 'sess-p', { status: 'busy' });
     c.poll();
     // The command's clock starts when the approval ends.
-    expect(c.agent(id)!.shells).toEqual([{ id: 'fg1', label: 'Install the dependencies', command: 'npm ci', startedAt: t0, background: false, kind: 'shell' }]);
+    expect(c.agent(id)!.shells).toEqual([{ id: 'fg1', toolUseId: 'fg1', label: 'Install the dependencies', command: 'npm ci', startedAt: t0, background: false, kind: 'shell' }]);
     c.advance(30_000);
     c.poll();
     // 30 s with nothing new in the transcript: keeps showing the command (not "Thinking…").

@@ -435,6 +435,27 @@ describe('office simulation', () => {
     expect(apply({ look: 'm', parts: { hairStyle: 'bob' } }).appearance.look).toBe('m');
     expect(calls).toBe(before + 1);
   });
+
+  it('a main agent re-homed as a coworker (same id, now a sub) gets the coworker look, like on a fresh load', () => {
+    const lanyardArt = {
+      appearanceFromSeed: (_seed: number, opts: { sub?: boolean } = {}) => ({ ...appearance, lanyard: opts.sub ? '#d04040' : null }),
+      roomTheme: () => theme,
+    } as unknown as ArtModule;
+    const make = () => new Sim(lanyardArt, () => ({ ...DEFAULT_WORLD_OPTIONS, liveliness: 'calm' }));
+    const clock = { now: T0 };
+    const boss = agent('boss', '/a', 'working');
+    const sim = make();
+    sim.applySnapshot(snap([room('/a', 0)], [boss, agent('run', '/a', 'working', { seed: 7 })]), clock.now);
+    run(sim, clock, 0.2);
+    expect(sim.chars.get('run')!.appearance.lanyard).toBeNull();
+    // The same id comes back as a coworker of `boss` (Office.dropMainQuietly + addSub).
+    const later = snap([room('/a', 0)], [boss, agent('run', '/a', 'working', { seed: 7, kind: 'sub', parentId: 'boss' })], 2);
+    sim.applySnapshot(later, clock.now);
+    const fresh = make();
+    fresh.applySnapshot(later, clock.now);
+    expect(fresh.chars.get('run')!.appearance.lanyard).toBe('#d04040');
+    expect(sim.chars.get('run')!.appearance.lanyard).toBe('#d04040');
+  });
 });
 
 describe('rooms with no gaps', () => {

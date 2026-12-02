@@ -9,7 +9,7 @@ import { shortcutHint } from './model';
 import { tr } from '../../../shared/i18n';
 
 /** Name of each tool as it appears in the texts. */
-export const PROVIDER_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot' };
+export const PROVIDER_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity' };
 
 /** Tool of an agent, account, session or request (missing = Claude Code). */
 export function providerOf(x: { provider?: Provider } | null | undefined): Provider {
@@ -22,6 +22,10 @@ export function isCodex(x: { provider?: Provider } | null | undefined): boolean 
 
 export function isCopilot(x: { provider?: Provider } | null | undefined): boolean {
   return x?.provider === 'copilot';
+}
+
+export function isAntigravity(x: { provider?: Provider } | null | undefined): boolean {
+  return x?.provider === 'antigravity';
 }
 
 /** The tool of a thing without `provider` (the protocol default). */
@@ -37,6 +41,11 @@ export function looksLikeCopilotId(id: string): boolean {
   return /(?:^|[:/\\])\.?copilot(?:[-_.~]|$)/i.test(id);
 }
 
+/** Antigravity CLI folder id ("antigravity-cli", "antigravity-cli~2", "demo:antigravity-cli"), like looksLikeCodexId. */
+export function looksLikeAntigravityId(id: string): boolean {
+  return /(?:^|[:/\\])\.?antigravity(?:[-_.~]|$)/i.test(id);
+}
+
 /**
  * Does the account id look like a Codex folder (".codex", ".codex-trabalho", ".codex~2", "demo:.codex")? Only for
  * when the account is no longer in the snapshot (e.g. history, "My day"): with the account at hand, its `provider`
@@ -49,7 +58,7 @@ export function looksLikeCodexId(id: string): boolean {
 /** The account's tool: the one in the snapshot; without it, the caller's hint or the shape of the id. */
 export function accountProvider(account: Pick<AccountInfo, 'provider'> | undefined, fallbackId = '', hint?: Provider): Provider {
   if (account) return providerOf(account);
-  return hint ?? (looksLikeCodexId(fallbackId) ? 'codex' : looksLikeCopilotId(fallbackId) ? 'copilot' : 'claude');
+  return hint ?? (looksLikeCodexId(fallbackId) ? 'codex' : looksLikeCopilotId(fallbackId) ? 'copilot' : looksLikeAntigravityId(fallbackId) ? 'antigravity' : 'claude');
 }
 
 /**
@@ -67,9 +76,9 @@ export function fallbackShort(id: string, provider: Provider = accountProvider(u
   return provider === 'codex' ? 'X' : provider === 'copilot' ? 'P' : '?';
 }
 
-/** The "Codex" / "Copilot" badge next to the account name (not repeated when the name already says it). */
+/** The "Codex" / "Copilot" / "Antigravity" badge next to the account name (not repeated when the name already says it). */
 export function showsProviderTag(provider: Provider, accountName = ''): boolean {
-  if (provider !== 'codex' && provider !== 'copilot') return false;
+  if (provider !== 'codex' && provider !== 'copilot' && provider !== 'antigravity') return false;
   return !accountName.toLowerCase().includes(PROVIDER_NAME[provider].toLowerCase());
 }
 
@@ -89,6 +98,7 @@ export function accountChipLabel(account: Pick<AccountInfo, 'name' | 'email' | '
 export function emptyOfficeHint(accounts: readonly Pick<AccountInfo, 'short' | 'provider'>[]): string {
   const keys = shortcutHint(accounts.filter(isDefaultProvider));
   if (accounts.length && accounts.every(isCopilot)) return tr('Open {0} or Copilot in any project and watch your agent arrive.', [PROVIDER_NAME[DEFAULT_PROVIDER]]);
+  if (accounts.length && accounts.every(isAntigravity)) return tr('Open {0} or Antigravity in any project and watch your agent arrive.', [PROVIDER_NAME[DEFAULT_PROVIDER]]);
   if (!accounts.some(isCodex)) return tr('Open Claude Code in any project{0} and watch your agent arrive.', [keys ? ` (${keys})` : '']);
   return tr('Open Claude Code{0} or Codex in any project and watch your agent arrive.', [keys ? ` (${keys})` : '']);
 }

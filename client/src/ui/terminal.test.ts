@@ -227,6 +227,10 @@ describe('terminalFooter', () => {
       "Waiting on you: approve a permission · answer in Claude Code: this request didn't reach Habblaud or timed out",
     );
     expect(terminalFooter(agent({ status: 'waiting', provider: 'codex' }), [], now).text).toMatch(/^Waiting on you · answer in Codex:/);
+    expect(terminalFooter(agent({ status: 'waiting', provider: 'copilot' }), [], now).text).toMatch(/^Waiting on you · answer in Copilot:/);
+    expect(terminalFooter(agent({ status: 'waiting', provider: 'antigravity' }), [], now).text).toBe(
+      'Waiting on you · answer in Antigravity: approvals from the office are not available for Antigravity',
+    );
     expect(terminalFooter(agent({ status: 'idle' }), [], now)).toEqual({ kind: 'idle', text: 'Waiting for the next prompt' });
     expect(terminalFooter(agent({ status: 'offline' }), [], now).kind).toBe('ended');
     expect(terminalFooter(agent({ kind: 'sub', status: 'done' }), [], now).kind).toBe('ended');

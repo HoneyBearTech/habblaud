@@ -7,7 +7,7 @@
 #     (5h/weekly usage captured by the statusline tap) at /usage;
 #   - from Codex, ONLY <folder>/sessions, <folder>/archived_sessions and <folder>/thread-writer-locks at
 #     /codex/<account>/... (never auth.json, config.toml, history.jsonl, logs or the SQLite databases);
-#   - HABBLAUD_CLAUDE_DIRS, HABBLAUD_CODEX_DIRS, HABBLAUD_COPILOT_DIRS, HABBLAUD_ACCOUNTS and HABBLAUD_USAGE_DIR.
+#   - HABBLAUD_CLAUDE_DIRS, HABBLAUD_CODEX_DIRS, HABBLAUD_COPILOT_DIRS, HABBLAUD_ANTIGRAVITY_DIRS, HABBLAUD_ACCOUNTS and HABBLAUD_USAGE_DIR.
 # Compose merges the override automatically into any `docker compose ...` run in this folder.
 name: habblaud
 
@@ -43,6 +43,8 @@ services:
       HABBLAUD_COPILOT: ${HABBLAUD_COPILOT:-}
       # Monthly Copilot AI-credit allowance (e.g. 1500 for Pro) for the usage bar; without it, only the count.
       HABBLAUD_COPILOT_CREDIT_LIMIT: ${HABBLAUD_COPILOT_CREDIT_LIMIT:-}
+      # 0 turns off the Antigravity conversations (and its nested runs) in the office.
+      HABBLAUD_ANTIGRAVITY: ${HABBLAUD_ANTIGRAVITY:-}
       # 1 turns on New agent from the office (in Docker, what starts the session is the host helper, npm run
       # codex:bridge; the interactive terminal itself doesn't run in the container).
       HABBLAUD_PTY: ${HABBLAUD_PTY:-}

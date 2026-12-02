@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLocale } from '../../../../shared/i18n';
 import { overviewFrame } from '../camera';
-import { rationBubbles, waitBubbleText } from './overlay';
+import { rationBubbles, toolBadge, waitBubbleText } from './overlay';
 
 describe('speech bubbles', () => {
   afterEach(() => setLocale('en'));
@@ -54,5 +54,14 @@ describe('overview', () => {
     // starts above the north wall (signs) and ends below the south facade
     expect(ui.cy).toBeGreaterThan(building.h / 2);
     expect(ui.dy).toBeGreaterThan(0);
+  });
+});
+
+describe('tool badge of the labels', () => {
+  it('CODEX, COPILOT and ANTIGRAVITY; none for the default tool', () => {
+    expect(toolBadge('codex')).toBe('CODEX');
+    expect(toolBadge('copilot')).toBe('COPILOT');
+    expect(toolBadge('antigravity')).toBe('ANTIGRAVITY');
+    expect(toolBadge(undefined)).toBeUndefined();
   });
 });

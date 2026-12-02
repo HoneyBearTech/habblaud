@@ -25,6 +25,11 @@
 //    HABBLAUD_COPILOT_CREDIT_LIMIT (the monthly AI-credit allowance for the usage bar) goes in too, when valid; when
 //    invalid it is written EMPTY (so compose's `${...:-}` pass-through can't hand the raw string in), with one
 //    warning, and so is an invalid `creditLimit` of a Copilot account in the host's HABBLAUD_ACCOUNTS (one warning).
+//    Antigravity CLI accounts (~/.gemini/antigravity-cli with conversations/, or HABBLAUD_ANTIGRAVITY_DIRS;
+//    HABBLAUD_ANTIGRAVITY=0 turns it off): ONLY conversations/ of each one, read-only, at
+//    /antigravity/<account>/conversations — never its sign-in, settings, logs or anything else in the folder. They go
+//    in HABBLAUD_ANTIGRAVITY_DIRS and, with `provider: 'antigravity'` and the HOST folder, in HABBLAUD_ACCOUNTS.
+//    Read-only is enough: the server reads copies of the conversations in its own temporary folder (/tmp).
 // 3. Migrates what is left of the old name (CodeTown, up to 0.3.2): ~/.codetown becomes ~/.habblaud, the
 //    `codetown` container and the codetown_default network are removed and, if the new volume doesn't exist yet,
 //    the data from codetown_codetown-data is copied into it (the old one stays, to delete by hand). Warns about
@@ -45,12 +50,13 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
 import { detectCodexAccounts, discoverCodexDirs } from '../server/sources/codex/accounts';
 import { copilotOverrides, CREDIT_LIMIT_ENV, detectCopilotAccounts, discoverCopilotDirs, parseCreditLimit } from '../server/sources/copilot/accounts';
+import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/sources/antigravity/accounts';
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
 import { makeClaudeRunner, MIN_CLAUDE_VERSION, readPackageVersion, updateInstalledMods, type ModUpdateResult } from './mod-install';
 import { tr } from '../shared/i18n';
@@ -88,6 +94,10 @@ const COPILOT_CONTAINER_ROOT = '/copilot';
 export const COPILOT_MOUNTED_SUBDIRS = ['session-state'] as const;
 /** The single file of each Copilot home that goes into the container (the open sessions: only a hint). */
 export const COPILOT_MOUNTED_FILES = ['open-sessions-state.json'] as const;
+/** Root of the Antigravity mounts inside the container: /antigravity/<account>/conversations. */
+const ANTIGRAVITY_CONTAINER_ROOT = '/antigravity';
+/** The only folder of each Antigravity home that goes into the container (one SQLite database per conversation). */
+export const ANTIGRAVITY_MOUNTED_SUBDIRS = ['conversations'] as const;
 const DEFAULT_PORT = 4747;
 const HEALTH_TIMEOUT_MS = 120_000;
 /** Image and data volume as Compose names them (`name: habblaud` in docker-compose.yml). */
@@ -183,8 +193,8 @@ type CachedUsage = { fetchedAtMs: unknown; utilization: Partial<Record<(typeof U
 
 export interface AccountPayload {
   id: string;
-  /** Only on Codex and Copilot accounts (absent = Claude Code). */
-  provider?: 'codex' | 'copilot';
+  /** Only on Codex, Copilot and Antigravity accounts (absent = Claude Code). */
+  provider?: 'codex' | 'copilot' | 'antigravity';
   configDir: string;
   mountDir: string;
   short: string;
@@ -252,6 +262,12 @@ export function planCodexMounts(dirs: string[], accounts: DetectedAccount[], res
 function isInside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** `path` is inside `root` and is not `root` itself (both already real paths). */
+export function isStrictlyInside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 /** Real path of an existing regular file, or undefined. */
@@ -326,6 +342,50 @@ export function copilotCreditWarnings(env: NodeJS.ProcessEnv): string[] {
   if (copilotOverrides(env.HABBLAUD_ACCOUNTS).some((o) => parseCreditLimit(o.creditLimit).invalid))
     out.push(tr('HABBLAUD_ACCOUNTS: a Copilot creditLimit must be a positive number (e.g. 1500); ignored.'));
   return out;
+}
+
+/**
+ * Mounts only conversations/ of each Antigravity folder, in /antigravity/<id>/conversations. `accounts` comes from
+ * detectAntigravityAccounts(dirs), in the same order as `dirs`; the id becomes the folder name in the container, so the
+ * server in there derives the same id. A home without conversations/ is not mounted. The source, after realpath, must
+ * be a directory strictly inside the realpath of the home (never the home itself: `conversations -> .` would mount the
+ * sign-in and settings too): one that a symlink takes outside it, or back to the home, is not mounted (`onOutside` gets
+ * the path and the home; by default, a warning line).
+ */
+export function planAntigravityMounts(
+  dirs: string[],
+  accounts: DetectedAccount[],
+  resolveDir: (p: string) => string | undefined = realDir,
+  onOutside: (path: string, hostDir: string) => void = (path, hostDir) => warn(tr('{0} points outside {1}; not mounted.', [tildify(path), tildify(hostDir)])),
+): AccountMount[] {
+  const out: AccountMount[] = [];
+  dirs.forEach((hostDir, i) => {
+    const account = accounts[i];
+    const realHome = resolveDir(hostDir);
+    if (!realHome) return;
+    const mountDir = posix.join(ANTIGRAVITY_CONTAINER_ROOT, account.id);
+    const binds: BindMount[] = [];
+    for (const sub of ANTIGRAVITY_MOUNTED_SUBDIRS) {
+      const path = join(hostDir, sub);
+      const source = resolveDir(path);
+      if (!source) continue;
+      if (isStrictlyInside(realHome, source)) binds.push({ source, target: posix.join(mountDir, sub) });
+      else onOutside(path, hostDir);
+    }
+    if (binds.length) out.push({ account, hostDir, mountDir, binds });
+  });
+  return out;
+}
+
+/** Metadata of the Antigravity accounts for HABBLAUD_ACCOUNTS: `provider: 'antigravity'` and the HOST folder. */
+export function antigravityAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
+  return mounts.map(({ account: a, hostDir, mountDir }) => ({ id: a.id, provider: 'antigravity', configDir: hostDir, mountDir, short: a.short, name: a.name, color: a.color }));
+}
+
+/** HABBLAUD_ANTIGRAVITY turned off (0, false, off, no) in the environment of whoever runs docker:up. */
+export function antigravityDisabled(env: NodeJS.ProcessEnv): boolean {
+  const v = env.HABBLAUD_ANTIGRAVITY?.trim();
+  return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
 }
 
 /** HABBLAUD_COPILOT turned off (0, false, off, no) in the environment of whoever runs docker:up. */
@@ -414,6 +474,7 @@ export function hostTimeZone(env: NodeJS.ProcessEnv = process.env): string | und
  * accounts (planCodexMounts). `copilot`: mounts of the Copilot accounts (planCopilotMounts). `copilotCreditLimit`:
  * HABBLAUD_COPILOT_CREDIT_LIMIT, already checked (copilotCreditLimit): a valid one goes in with Copilot accounts; an
  * invalid one is always written empty, so compose's pass-through of the raw value can't reach the container.
+ * `antigravity`: mounts of the Antigravity accounts (planAntigravityMounts).
  */
 export function renderOverride(
   mounts: AccountMount[],
@@ -425,13 +486,15 @@ export function renderOverride(
   extraPorts: string[] = [],
   copilot: AccountMount[] = [],
   copilotCreditLimit: { limit?: number; invalid?: boolean } = {},
+  antigravity: AccountMount[] = [],
 ): string {
   const env: Array<[string, string]> = [
     ['HABBLAUD_CLAUDE_DIRS', mounts.map((m) => m.mountDir).join(',')],
-    ['HABBLAUD_ACCOUNTS', JSON.stringify([...accountsPayload(mounts), ...codexAccountsPayload(codex), ...copilotAccountsPayload(copilot)])],
+    ['HABBLAUD_ACCOUNTS', JSON.stringify([...accountsPayload(mounts), ...codexAccountsPayload(codex), ...copilotAccountsPayload(copilot), ...antigravityAccountsPayload(antigravity)])],
   ];
   if (codex.length) env.push(['HABBLAUD_CODEX_DIRS', codex.map((m) => m.mountDir).join(',')]);
   if (copilot.length) env.push(['HABBLAUD_COPILOT_DIRS', copilot.map((m) => m.mountDir).join(',')]);
+  if (antigravity.length) env.push(['HABBLAUD_ANTIGRAVITY_DIRS', antigravity.map((m) => m.mountDir).join(',')]);
   if (copilotCreditLimit.invalid) env.push([CREDIT_LIMIT_ENV, '']);
   else if (copilot.length && copilotCreditLimit.limit !== undefined) env.push([CREDIT_LIMIT_ENV, String(copilotCreditLimit.limit)]);
   if (usageDir) env.push(['HABBLAUD_USAGE_DIR', CONTAINER_USAGE_DIR]);
@@ -442,6 +505,7 @@ export function renderOverride(
     '# Mounts: ONLY <account>/projects, <account>/sessions and the statusline usage folder, all read-only.',
     ...(codex.length ? ['# Codex: ONLY <folder>/sessions, <folder>/archived_sessions and <folder>/thread-writer-locks, read-only.'] : []),
     ...(copilot.length ? ['# Copilot: ONLY <folder>/session-state and <folder>/open-sessions-state.json, read-only.'] : []),
+    ...(antigravity.length ? ['# Antigravity: ONLY <folder>/conversations, read-only.'] : []),
     'services:',
     `  ${SERVICE}:`,
     '    environment:',
@@ -449,7 +513,7 @@ export function renderOverride(
   ];
   // Compose merges these ports with the ones in docker-compose.yml.
   if (extraPorts.length) lines.push('    ports:', ...extraPorts.map((p) => `      - ${yamlString(p)}`));
-  const binds = [...mounts, ...codex, ...copilot].flatMap((m) => m.binds);
+  const binds = [...mounts, ...codex, ...copilot, ...antigravity].flatMap((m) => m.binds);
   if (usageDir) binds.push({ source: usageDir, target: CONTAINER_USAGE_DIR });
   // Remote access: ONLY the server certificate's folder (the CA key stays on the host).
   if (remoteTlsDir) binds.push({ source: remoteTlsDir, target: CONTAINER_REMOTE_TLS_DIR });
@@ -841,6 +905,19 @@ async function up(opts: Options, port: number): Promise<void> {
     if (!copilotMounts.some((m) => m.hostDir === dir) && !copilotOutside.has(dir)) warn(tr("{0} doesn't have session-state/; Copilot account skipped.", [tildify(dir)]));
   }
 
+  const agyDirs = antigravityDisabled(process.env) ? [] : discoverAntigravityDirs(process.env, HOME);
+  const agyTaken = [...accounts, ...codexAccounts, ...copilotAccounts];
+  const agyAccounts = detectAntigravityAccounts(agyDirs, { home: HOME, env: process.env, taken: { shorts: agyTaken.map((a) => a.short), colors: agyTaken.map((a) => a.color) } });
+  const agyOutside = new Set<string>();
+  const agyMounts = planAntigravityMounts(agyDirs, agyAccounts, undefined, (path, hostDir) => {
+    agyOutside.add(hostDir);
+    warn(tr('{0} points outside {1}; not mounted.', [tildify(path), tildify(hostDir)]));
+  });
+  for (const m of agyMounts) say(tr('Antigravity {0} ({1}): mounts conversations from {2}, read-only.', [m.account.short, m.account.id, tildify(m.hostDir)]));
+  for (const dir of agyDirs) {
+    if (!agyMounts.some((m) => m.hostDir === dir) && !agyOutside.has(dir)) warn(tr("{0} doesn't have conversations/; Antigravity account skipped.", [tildify(dir)]));
+  }
+
   migrateStateDir();
   const usageDir = ensureUsageDir();
   if (usageDir) say(tr('Live usage (mod or statusline tap): mounts {0} at {1}, read-only.', [tildify(USAGE_DIR), CONTAINER_USAGE_DIR]));
@@ -848,7 +925,7 @@ async function up(opts: Options, port: number): Promise<void> {
   const remotePorts = remoteTlsDir || remoteInsecure() ? remotePortsToPublish() : [];
   const tmp = `${OVERRIDE_FILE}.tmp`;
   for (const w of copilotCreditWarnings(process.env)) warn(w);
-  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env)), { mode: 0o600 });
+  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env), agyMounts), { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, OVERRIDE_FILE);
   say(tr('docker-compose.override.yml generated.'));
@@ -881,6 +958,12 @@ async function up(opts: Options, port: number): Promise<void> {
     if (!src) continue;
     const state = src.ok ? plural(src.sessions, tr('open session'), tr('open sessions')) : tr('read error ({0})', [src.error ?? tr('unknown')]);
     say(`  Copilot ${m.account.short} (${m.account.id}): ${state}`);
+  }
+  for (const m of agyMounts) {
+    const src = health.sources?.find((s) => s.label === m.account.id && s.provider === 'antigravity');
+    if (!src) continue;
+    const state = src.ok ? plural(src.sessions, tr('open session'), tr('open sessions')) : tr('read error ({0})', [src.error ?? tr('unknown')]);
+    say(`  Antigravity ${m.account.short} (${m.account.id}): ${state}`);
   }
   for (const line of modHint(updateMods(dirs, accounts))) say(line);
   // With the copy failed, the data only exists in the old volume: no suggesting to delete it.

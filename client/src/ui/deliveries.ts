@@ -6,7 +6,7 @@
 // badge until you open the list.
 // Only with the terminal allowed (the whole answer and the agent's files).
 import { tr } from '../../../shared/i18n';
-import type { DeliveryAttachment, DeliveryInfo } from '../../../shared/types';
+import type { AgentInfo, DeliveryAttachment, DeliveryInfo } from '../../../shared/types';
 import { access } from '../net/access';
 import { createAvatar } from './avatar';
 import type { UiComponent, UiContext } from './context';
@@ -69,6 +69,14 @@ export function workLine(d: Pick<DeliveryInfo, 'tools' | 'edited' | 'startedAt' 
   return parts.join(' · ');
 }
 
+/**
+ * Note for the list when the office has Antigravity agents: their work is not in the deliveries (no text transcript to
+ * read it from), so the list doesn't just look empty or incomplete. Undefined = no Antigravity agent.
+ */
+export function antigravityNote(agents: readonly Pick<AgentInfo, 'provider'>[] | undefined): string | undefined {
+  return agents?.some((a) => a.provider === 'antigravity') ? tr('Deliveries are not available for Antigravity: it keeps no text transcript to read them from.') : undefined;
+}
+
 /** Short label of the attachment type on the thumbnail. */
 function kindLabel(kind: DeliveryAttachment['kind']): string {
   switch (kind) {
@@ -112,6 +120,7 @@ export class Deliveries implements UiComponent {
   private readonly panel: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly empty: HTMLElement;
+  private readonly agyNote: HTMLElement;
   private readonly modal: HTMLDialogElement;
   private readonly modalBody: HTMLElement;
   private readonly viewer: HTMLDialogElement;
@@ -146,11 +155,13 @@ export class Deliveries implements UiComponent {
 
     this.listEl = h('ul', { class: 'ui-deliv-list', attrs: { 'aria-label': tr('Deliveries') } });
     this.empty = h('p', { class: 'ui-deliv-empty', text: tr('Loading deliveries…') });
+    this.agyNote = h('p', { class: 'ui-deliv-lead ui-deliv-note', hidden: true });
     this.panel = h(
       'div',
       { class: 'ui-popover ui-deliv', role: 'dialog', tabIndex: -1, attrs: { 'aria-label': tr('Deliveries'), id: 'ui-deliveries', popover: 'auto' } },
       h('div', { class: 'ui-popover__head' }, h('h2', { text: tr('Deliveries') }), iconButton(ICONS.close, tr('Close'), () => this.hidePanel(), 'ui-icon-btn--sm')),
       h('p', { class: 'ui-deliv-lead', text: tr('What each agent finished, in a few words. Tap to see the request, the response, and the attachments.') }),
+      this.agyNote,
       this.empty,
       this.listEl,
     );
@@ -294,6 +305,9 @@ export class Deliveries implements UiComponent {
 
   private renderList(highlightAfter = this.seenAt): void {
     const now = Date.now();
+    const note = antigravityNote(this.ctx.store.snapshot?.agents);
+    setText(this.agyNote, note ?? '');
+    setHidden(this.agyNote, !note);
     setHidden(this.empty, this.list.length > 0);
     setText(this.empty, this.error ? tr("Couldn't load: {0}", [this.error]) : this.loaded ? tr('No deliveries in the last 7 days.') : tr('Loading deliveries…'));
     this.listEl.replaceChildren(...this.list.map((d) => h('li', {}, this.card(d, now, d.finishedAt > highlightAfter))));

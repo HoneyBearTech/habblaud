@@ -102,3 +102,13 @@ describe('utilities', () => {
     expect(formatSize(3.4 * 1024 * 1024)).toBe('3,4 MB');
   });
 });
+
+describe('Antigravity sessions in the history', () => {
+  it('parseRecentSessions keeps the provider; the search finds "antigravity"', () => {
+    const list = parseRecentSessions({
+      sessions: [{ account: 'antigravity-cli', provider: 'antigravity', sessionId: 'g', projectDir: '-p', project: '/p', title: 'Review', lastAt: 3, size: 1, open: false }],
+    });
+    expect(list.map((s) => [s.sessionId, s.provider, s.title])).toEqual([['g', 'antigravity', 'Review']]);
+    expect(filterSessions(list, 'antigravity').map((s) => s.sessionId)).toEqual(['g']);
+  });
+});

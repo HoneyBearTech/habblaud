@@ -322,6 +322,23 @@ describe('projection: rules', () => {
     expect(agentsOf(u).map((a) => a.provider).sort()).toEqual(['claude', 'codex']);
   });
 
+  it('antigravity agents are left out, also a coworker of a session World does see; a room with only them has no floor', () => {
+    const ids = new FakeIds();
+    const rooms = [room('/p/a'), room('/p/only-agy')];
+    const agents = [
+      agent('m1', '/p/a'),
+      agent('g1', '/p/a', { provider: 'antigravity', kind: 'sub', parentId: 'm1', account: 'antigravity-cli' }),
+      agent('g2', '/p/only-agy', { provider: 'antigravity' }),
+    ];
+    const r = projectWithReport(input(rooms, agents), ids, NOW);
+    const list = agentsOf(r.uplink);
+    expect(list.map((a) => a.id)).toEqual([ids.agents.get('m1')]);
+    expect(list.map((a) => a.provider)).not.toContain('antigravity');
+    expect(r.uplink.floors).toHaveLength(1);
+    expect(ids.agents.has('g1') || ids.agents.has('g2')).toBe(false);
+    expect(validate(r.uplink)).toEqual([]);
+  });
+
   it('copilot agents are left out (never reported as another tool); a room with only them has no floor', () => {
     const ids = new FakeIds();
     const rooms = [room('/p/a'), room('/p/only-copilot')];

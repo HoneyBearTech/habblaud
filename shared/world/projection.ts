@@ -72,7 +72,7 @@ export const WORLD_STATUSES: readonly WorldAgentStatus[] = ['working', 'waiting'
 
 const isWorldStatus = (s: string): s is WorldAgentStatus => (WORLD_STATUSES as readonly string[]).includes(s);
 
-/** A tool the world knows (absent = the default one). Agents of any other tool (Copilot) stay out of the packet. */
+/** A tool the world knows (absent = the default one). Agents of any other tool (Copilot, Antigravity) stay out of the packet. */
 export function isWorldProvider(p: AgentInfo['provider']): boolean {
   return p === undefined || (WORLD_TOOLS as readonly string[]).includes(p);
 }
@@ -140,7 +140,7 @@ export function projectWithReport(input: ProjectionInput, ids: WorldIdSource, no
   for (const a of input.agents) {
     if (isDemoId(a.id) || isDemoId(a.roomId) || !roomIds.has(a.roomId)) continue;
     if ((a.kind !== 'main' && a.kind !== 'sub') || !isWorldStatus(a.status)) continue;
-    // The world only knows its two tools (protocol `provider`): a Copilot agent is left out, never reported as
+    // The world only knows its two tools (protocol `provider`): a Copilot or Antigravity agent is left out, never reported as
     // another tool.
     if (!isWorldProvider(a.provider)) continue;
     const list = byRoom.get(a.roomId);

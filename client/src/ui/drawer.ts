@@ -45,7 +45,7 @@ import { accountChipLabel, accountProvider, CODEX_LIVE_HINT, codexApprovalLabel,
 import { ptyControllable } from './ptyapi';
 import { createAgentRow, updateAgentRow } from './rows';
 import { SocialSection } from './social';
-import { TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
+import { ANTIGRAVITY_NO_TERMINAL, TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
 import { Movable } from './movable';
 import type { PtyControl } from './pty';
 import { richText } from './usage';
@@ -579,6 +579,8 @@ class AgentView {
         ? tr('Codex{0}', [/codex/i.test(accName) ? '' : ` (${accName})`])
         : provider === 'copilot'
           ? tr('Copilot{0}', [/copilot/i.test(accName) ? '' : ` (${accName})`])
+          : provider === 'antigravity'
+          ? tr('Antigravity{0}', [/antigravity/i.test(accName) ? '' : ` (${accName})`])
           : tr('the {0} terminal', [accName]);
       setText(this.alertText, tr('Go to {0} in {1} to reply{2}', [where, room?.name ?? tr('your project'), a.waitingFor ? `: ${a.waitingFor}` : '.']));
     }
@@ -705,7 +707,9 @@ class AgentView {
     const kind = !this.id ? '' : router?.interactive(this.id) ? 'interativo' : !readOnly && this.pty.enabled && ptyControllable(this.last) ? 'em outro terminal' : 'ao vivo';
     setText(this.termRo, kind === 'interativo' ? tr('interactive') : kind === 'ao vivo' ? tr('live') : kind ? tr('in another terminal') : '');
     // aria-disabled (and not disabled): the button stays focusable and the hint with the reason shows on hover.
-    const enabled = open || (available && live);
+    // Antigravity: no text transcript, so no terminal view.
+    const agy = provider === 'antigravity';
+    const enabled = open || (available && live && !agy);
     if (enabled) setHidden(this.termWhy, true);
     setAttr(this.termBtn, 'aria-disabled', enabled ? null : 'true');
     this.termBtn.classList.toggle('is-disabled', !enabled);
@@ -716,7 +720,9 @@ class AgentView {
       this.termBtn,
       open
         ? tr('Close the terminal (T)')
-        : !available
+        : agy
+          ? ANTIGRAVITY_NO_TERMINAL
+          : !available
           ? this.ctx.store.replaying
             ? tr('No terminal in timelapse: the conversation is the current one, not the one from the replayed moment.')
             : this.ctx.store.snapshot?.meta.terminal && access().remote
@@ -752,7 +758,7 @@ class AgentView {
     st.set('branch', a.gitBranch ?? null);
     // Codex: the approval policy (when the server sends it) in place of Claude Code's permission mode.
     st.label('perm', codex ? tr('Approvals') : tr('Permissions'));
-    st.set('perm', a.kind !== 'main' || providerOf(a) === 'copilot' ? null : codex ? (a.permissionMode ? codexApprovalLabel(a.permissionMode) : null) : permissionLabel(a.permissionMode));
+    st.set('perm', a.kind !== 'main' || providerOf(a) === 'copilot' || providerOf(a) === 'antigravity' ? null : codex ? (a.permissionMode ? codexApprovalLabel(a.permissionMode) : null) : permissionLabel(a.permissionMode));
 
     setText(this.sessionValue, a.sessionId);
     setTitle(this.sessionValue, a.sessionId);

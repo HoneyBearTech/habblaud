@@ -49,6 +49,8 @@ export const INPUT_PREVIEW_LINES = 10;
 export const PROMPT_PREVIEW_LINES = 24;
 
 export const TERMINAL_UNAVAILABLE_HINT = tr('The terminal is only available when Habblaud runs with local access (bind 127.0.0.1)');
+/** Antigravity keeps no text transcript: no terminal view, no history playback (the head still shows the summary). */
+export const ANTIGRAVITY_NO_TERMINAL = tr('The terminal view is not available for Antigravity: it keeps no text transcript to show.');
 const OPEN_ERROR = tr("Couldn't open the terminal. This only works with local access, while the agent is still open.");
 const SESSION_OPEN_ERROR = tr("Couldn't open the session. History only works with local access, while the transcript is still on disk.");
 /** Wait after the last key before searching (the search goes through the whole conversation on screen). */
@@ -377,6 +379,7 @@ export function terminalFooter(agent: AgentInfo | undefined, agents: readonly Ag
       // Without the request in Habblaud (the hook already handed it back to the session, the session opened without the
       // plugin or there was no page open when it arrived): the buttons don't come, so it says where to answer.
       if (agent.provider === 'copilot') return { kind: 'waiting', text: tr('{0} · answer in Copilot: approvals from the office are not available for Copilot', [text]), since: agent.statusSince };
+      if (agent.provider === 'antigravity') return { kind: 'waiting', text: tr('{0} · answer in Antigravity: approvals from the office are not available for Antigravity', [text]), since: agent.statusSince };
       const hint =
         agent.provider === 'codex'
           ? tr("{0} · answer in Codex: this request didn't reach Habblaud or timed out", [text])
@@ -921,6 +924,13 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     this.disconnect();
     const id = this.id;
     if (id === null) return;
+    if (this.noStream()) {
+      // Antigravity: nothing to stream; the head (title, folder, time) is the summary.
+      this.conn = 'open';
+      this.loaded = true;
+      this.renderState();
+      return;
+    }
     this.conn = 'connecting';
     let es: EventSource;
     try {
@@ -964,6 +974,11 @@ export class TerminalPanel implements UiComponent, TerminalControl {
   private disconnect(): void {
     this.source?.close();
     this.source = null;
+  }
+
+  /** The open conversation has no text transcript to stream (Antigravity). */
+  private noStream(): boolean {
+    return providerOf(this.session ?? this.last) === 'antigravity';
   }
 
   private onInit(data: TerminalInit): void {
@@ -1343,7 +1358,8 @@ export class TerminalPanel implements UiComponent, TerminalControl {
     const empty = this.rows.size === 0;
     const filteredOut = !empty && this.visibleRows === 0;
     setHidden(this.placeholder, !(empty || filteredOut) || this.conn === 'failed');
-    if (filteredOut) setText(this.placeholder, tr('Nothing to show with this filter.'));
+    if (this.noStream()) setText(this.placeholder, ANTIGRAVITY_NO_TERMINAL);
+    else if (filteredOut) setText(this.placeholder, tr('Nothing to show with this filter.'));
     else if (empty) setText(this.placeholder, !this.loaded ? tr('Opening the terminal…') : this.session ? tr('No messages in this session.') : tr('No messages in this session yet.'));
     this.renderNewButton();
   }

@@ -15,8 +15,11 @@ export type AgentKind = 'main' | 'sub';
  * - claude: Claude Code;
  * - codex: OpenAI Codex (the `codex` CLI and the desktop app, which write to the same CODEX_HOME).
  * - copilot: GitHub Copilot CLI (read from its COPILOT_HOME, ~/.copilot; no messages or approvals; AI credits from its session files).
+ * - antigravity: Antigravity CLI (`agy`; read from copies of its conversation databases in ~/.gemini/antigravity-cli; no
+ *   messages, approvals, terminal view, tokens or usage data). A run started from a tracked shell command can show up
+ *   as that session's coworker (a sub with its own provider and account).
  */
-export type Provider = 'claude' | 'codex' | 'copilot';
+export type Provider = 'claude' | 'codex' | 'copilot' | 'antigravity';
 
 /**
  * High-level state of an agent — it is what drives the character's behavior.
@@ -35,6 +38,11 @@ export type AgentStatus = 'working' | 'waiting' | 'idle' | 'shell' | 'done' | 'o
 export interface ShellJob {
   /** Id of the background task (e.g. "bo0ov3q3l") or, in the foreground, the id of the tool_use. */
   id: string;
+  /**
+   * Id of the tool_use that started the command: unlike `id`, it does not change when the command goes to the
+   * background (run_in_background, or sent there mid-run) and its task id arrives. Absent in older snapshots.
+   */
+  toolUseId?: string;
   /** Short text in the server's language: the Bash description or a summary of the command (secrets masked). */
   label: string;
   /** Full command (masked, up to ~300 characters), when there is one. */

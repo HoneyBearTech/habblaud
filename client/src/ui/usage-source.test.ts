@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountInfo, CreditUsage } from '../../../shared/types';
-import { cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
+import { antigravityUsageNote, cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
 
 const MIN = 60_000;
 type Acc = Pick<AccountInfo, 'usage' | 'usageStatus' | 'provider' | 'email' | 'plan' | 'configDir'>;
@@ -106,5 +106,21 @@ describe('usage card of a Copilot account', () => {
     expect(creditsResetText(copilotCredits(a)!, 0)).toBe('resets in 16 days');
     expect(creditsResetText(copilotCredits(a)!, 15.5 * DAY)).toBe('resets in 1 day');
     expect(copilotUsageNote(a)).not.toMatch(/HABBLAUD_COPILOT_CREDIT_LIMIT/);
+  });
+});
+
+describe('usage card of an Antigravity account', () => {
+  const agy: Acc = { provider: 'antigravity', usageStatus: 'disabled', configDir: '~/.gemini/antigravity-cli' };
+
+  it('no usage-limit data: a message, no bar, no age and nothing to set up', () => {
+    expect(cardState(agy)).toBe('empty');
+    expect(usageMessage(agy)).toEqual(['no usage-limit data in its files', 'no data']);
+    expect(antigravityUsageNote(agy)).toMatch(/no usage-limit data/);
+    expect(antigravityUsageNote(agy)).toMatch(/nothing to set up/);
+    expect(antigravityUsageNote(codex())).toBe('');
+    expect(copilotUsageNote(agy)).toBe('');
+    expect(codexUsageNote(agy, 0)).toBe('');
+    expect(showsUsageAge(agy)).toBe(false);
+    expect(usageSubtitle(agy)).toBe('on this computer');
   });
 });

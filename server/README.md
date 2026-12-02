@@ -428,6 +428,81 @@ Only main agents: no subagents, no 5 h/weekly usage limits, no cost; the account
   `${...:-}` pass-through can't hand the raw value in), and an invalid value or account `creditLimit` in the host's
   `HABBLAUD_ACCOUNTS` gets one warning each.
 
+## Antigravity
+
+Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `SourceSet` and (when it reads) in
+`HistorySet`. Agents, accounts, sources and history sessions carry `provider: 'antigravity'`. Ids:
+`<account>:<conversationId>` (the conversation's UUID), for a main agent and for a coworker alike.
+
+- **Accounts** (`sources/antigravity/accounts.ts`): `HABBLAUD_ANTIGRAVITY_DIRS` (replaces; existing folders only, one per
+  account) or `~/.gemini/antigravity-cli` when it has `conversations/`. Letter from a shell alias that runs `agy` (the
+  default folder's), else a free one; color not taken by the other accounts. `HABBLAUD_ANTIGRAVITY=0` turns the source
+  off (also the nested runs).
+- **What is read** (`sources/antigravity/files.ts`), and nothing else: `conversations/<uuid>.db` and its
+  `conversations/<uuid>.db-wal`, names validated, links resolved: `conversations/` must be a folder strictly inside the
+  Antigravity folder (never the folder itself), and each file a regular file inside `conversations/` with the same
+  name (`files.ts` `conversationsDir`, `insideConversations`). Never in place: `CopyReader`
+  copies the `.db` (and its `-wal`) into a private temporary folder (`mkdtemp`, 0700, `habblaud-antigravity-<pid>-*`),
+  opens the copy with `node:sqlite`, reads the first prompt, the latest 400 `steps` (the tool steps before them are
+  only counted) and `trajectory_metadata_blob` and deletes the copy (and its `-wal`/`-shm`) right away; a copy whose
+  files moved while it was taken is taken again (up to 3 times). A conversation whose `.db` and `-wal` add up to more
+  than 48 MB is not copied (one warning per conversation; Docker's `/tmp` is a 64 MB tmpfs). `stop()` removes the
+  folder; `start()` removes the folders of a Habblaud that was killed (`removeStaleCopies`: this user's real folders
+  named exactly `habblaud-antigravity-<pid>-XXXXXX` whose pid no longer runs; any other name is left alone). A
+  conversation is re-read only when the size or change time of its `.db` or `-wal` moved; a failed read (not a
+  database, another schema, files that keep moving, too large) is not tried again until they move. `node:sqlite` is
+  loaded at runtime (`process.getBuiltinModule`), and only when there is an Antigravity folder (no ExperimentalWarning
+  for those without one): where it is missing (Node 22.12 without a flag) the source
+  logs one line, reads nothing and keeps only the placeholder coworkers below.
+- **Steps** (`sources/antigravity/steps.ts`): a small protobuf walker (varint and length-delimited records; an unknown
+  wire type or a bad length drops the record, never an error). `step_type` 14 = prompt (text in `step_payload` 19.2:
+  the first is the title), 15 = model reply, 132 = tool call (`metadata` 4: name and JSON arguments; `run_command`,
+  `read_file`, `write_file`, `search_web`... mapped to the office activities), anything else skipped. `status` 3, 6 and 7
+  = finished, the rest = in progress. Times from `metadata` 1 and the status history (26). The working folder (the
+  room) is the `file://` URI in `trajectory_metadata_blob`. No tokens: the reply metadata has numbers that look like
+  usage, but what they count could not be confirmed.
+- **Status** (`sources/antigravity/source.ts`): `working` with a step not finished, a last step that is not a finished
+  reply, or a write in the last 5 s; `idle` with a finished reply last. 30 min with no write = `idle` and out of the
+  office.
+- **Nested runs** (`sources/antigravity/nested.ts`): the running shell commands (`AgentInfo.shells`, kind `shell`) of
+  the agents with no `provider` (the main tool's sessions and their subagents, the only ones that track their shell
+  commands, see "Waiting on shell") are the possible parents. A conversation joins a command when the command is in the
+  list now, the conversation started no earlier than 5 s before it (`ShellTracker.holdForeground` moves a held command's
+  start to the end of the approval wait) and its folder is the agent's room folder or appears in the command text (`~`,
+  `$HOME`, `${HOME}` written out with the server's home and each Antigravity folder's owner). Best match: by command
+  text, then a command that started before the conversation, then one with no conversation yet, then the most recent.
+  Commands are keyed by account, session and tool_use id (`ShellJob.toolUseId`), which, unlike `ShellJob.id`, stays the
+  same when the command goes to the background and its task id arrives; the key doesn't name the agent that publishes
+  the command, so when a subagent leaves and the main agent takes over its background shell, the coworker (or
+  placeholder) moves to the main agent (`office.moveSub`) instead of ending. The coworker is `office.addSub` with
+  `provider: 'antigravity'` and the Antigravity account (`SubInput.provider`/`account`, optional; other subagents
+  unchanged). A new conversation (seen after the boot) is held for 3 s before `addMain`, so a parent whose transcript is
+  late can still claim it (no arrive/leave ghost). Once a coworker, always a coworker (links kept in memory apart from
+  the conversation records): when the command leaves the list it is `completeSub`, also if the conversation file went
+  away meanwhile, and the conversation is never shown as a main. A conversation already shown as a main that is still
+  working moves under a parent whose command shows up later (after a restart, the parents' commands are read a moment
+  after the boot): `office.dropMainQuietly` (no notice, no offline grace) and `addSub` under the same id. A command that
+  runs `agy` itself (after `cd ... &&`, `env` with its options such as `-i`, `-u NAME`, `-C dir` or `-S '...'`,
+  `NAME=value` or a path too) with no conversation matched (or shown on its own) after 5 s gets a placeholder coworker
+  (`<parentId>#agy:<toolUseId>`, the command as title, the parent's account, no live activity), completed quietly if a
+  conversation matches later. This part runs whenever the source is on, also with no folder or without `node:sqlite`.
+  `ShellJob.command` is capped at 300 characters (`shared/activity.ts`, `MAX_DETAIL`): a folder written after that only
+  matches as the agent's own folder. The claimed ids are not kept across restarts: after one, a recent conversation of a
+  nested run that already ended may show as a main. The plugin summary (`GET /api/mod/summary`) counts a coworker on
+  another account as the session's own.
+- **History** (`sources/antigravity/history.ts`): conversations whose files changed in the last 7 days, with title,
+  folder and times (read through the same copies, with cache by size and change time, reusing the source's state).
+  `resolve` never gives a file (404 "the conversation view is not available for Antigravity"), so there is no playback
+  and the deliveries skip these sessions.
+- **Not available:** tokens and cost, 5 h/weekly usage (the card says the files have no usage-limit data), the terminal
+  view (`transcriptPathOf` is always undefined), messages (`messages are not available for Antigravity`), approvals from
+  the office. **World:** Antigravity agents and coworkers are left out of the projection (`isWorldProvider`), never
+  reported as another tool, and their accounts are left out of the building tokens; the schema and the protocol stay
+  the same.
+- **Docker:** `docker:up` mounts only `conversations/` of each folder at `/antigravity/<account>/conversations`,
+  read-only (with the same symlink check as Copilot), and passes `HABBLAUD_ANTIGRAVITY_DIRS` and the accounts (host
+  folder in `configDir`). The copies go to the container's `/tmp`.
+
 ## Habblaud World
 
 On by default, pointing at `server.habblaud.com` (`DEFAULT_WORLD_URL` in `config.ts`); nothing leaves the computer
@@ -568,6 +643,8 @@ copy).
 | `HABBLAUD_COPILOT` | on | `0` turns off the Copilot CLI source |
 | `HABBLAUD_COPILOT_DIRS` | — | Copilot CLI folders separated by commas; replaces the detection (`COPILOT_HOME` or `~/.copilot`) |
 | `HABBLAUD_COPILOT_CREDIT_LIMIT` | — | Monthly Copilot AI-credit allowance (positive number, e.g. `1500`) for the usage bar of every Copilot account; `creditLimit` in `HABBLAUD_ACCOUNTS` overrides it per account |
+| `HABBLAUD_ANTIGRAVITY` | on | `0` turns off the Antigravity CLI source (its conversations and the nested-run coworkers) |
+| `HABBLAUD_ANTIGRAVITY_DIRS` | — | Antigravity CLI folders separated by commas, one per account; replaces the detection (`~/.gemini/antigravity-cli`) |
 | `HABBLAUD_MENSAGENS` | on (with the terminal) | `0`, `false`, `off` or `no` turn off only the messages from the office |
 | `HABBLAUD_CLAUDE_DIRS` | — | config dirs separated by commas; replaces the detection (`~/.claude*` with `projects/` or `sessions/` + `CLAUDE_CONFIG_DIR`) |
 | `HABBLAUD_DATA_DIR` | `~/.habblaud` (Docker: `/data`) | Habblaud state (names and characters of the projects persisted in `names.json`, timeline in `timeline/`, My day statistics in `stats/`, last version check in `updates.json`) |

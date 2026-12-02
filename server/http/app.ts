@@ -223,9 +223,9 @@ const MAX_PARENT_HOPS = 16;
  * Summary for the Claude Code mod (GET /api/mod/summary, see ModSummary). `isReal` tells who is a real
  * agent: the demo ones live only in the snapshot (not in the Office), so `office.has(id)` separates them without
  * depending on the "demo:" prefix. The session itself is left out when `session` comes (and, if it comes,
- * `account` also has to match): the main one has the session's current sessionId (it changes on /clear) and the
- * subagents keep that of the session that launched them; to be safe, a subagent is also left out when some
- * ancestor (parentId) belongs to it.
+ * `account` also has to match, on the agent that has the session): the main one has the session's current sessionId
+ * (it changes on /clear) and the subagents keep that of the session that launched them; to be safe, a subagent is
+ * also left out when some ancestor (parentId) belongs to it, whatever the subagent's own account.
  */
 export function modSummary(
   snap: OfficeSnapshot,
@@ -235,11 +235,13 @@ export function modSummary(
 ): ModSummary {
   const byId = new Map(snap.agents.map((a) => [a.id, a]));
   const rooms = new Map(snap.rooms.map((r) => [r.id, r.name]));
+  // The account is checked on the agent that has the session: a coworker on another account (e.g. an Antigravity run
+  // started by the session) still belongs to it through its parent.
   const isOwn = (a: AgentInfo): boolean => {
-    if (!own.session || (own.account && a.account !== own.account)) return false;
+    if (!own.session) return false;
     let cur: AgentInfo | undefined = a;
     for (let hops = 0; cur && hops <= MAX_PARENT_HOPS; hops++) {
-      if (cur.sessionId === own.session) return true;
+      if (cur.sessionId === own.session && (!own.account || cur.account === own.account)) return true;
       cur = cur.parentId ? byId.get(cur.parentId) : undefined;
     }
     return false;

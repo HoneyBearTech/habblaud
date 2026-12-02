@@ -176,10 +176,10 @@ function isQuestion(info: { tool: string; provider?: string }): boolean {
 
 /**
  * Agent of the tool whose PermissionRequest hook is this route's default (not Codex, which comes with
- * `provider: "codex"`, nor Copilot, which has no approvals from the office).
+ * `provider: "codex"`, nor Copilot or Antigravity, which have no approvals from the office).
  */
 function ownHookAgent(a: AgentInfo): boolean {
-  return a.provider !== 'codex' && a.provider !== 'copilot';
+  return a.provider !== 'codex' && a.provider !== 'copilot' && a.provider !== 'antigravity';
 }
 
 /** Codex does not accept interrupting or "always allow" (its hook only approves or denies with a reason). */

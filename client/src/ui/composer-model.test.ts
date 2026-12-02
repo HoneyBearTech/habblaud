@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentInfo } from '../../../shared/types';
 import {
+  ANTIGRAVITY_NO_MESSAGES,
   canSend,
   CODEX_BRIDGE_HINT,
   CODEX_TIMEOUT_ERROR,
@@ -137,5 +138,12 @@ describe('message box: Copilot', () => {
     expect(composerMode(agent({ provider: 'copilot', canMessage: false }), ON)).toEqual({ kind: 'off', text: COPILOT_NO_MESSAGES });
     expect(COPILOT_NO_MESSAGES).toContain('not available for Copilot');
     expect(COPILOT_NO_MESSAGES).not.toContain('mod:install');
+  });
+});
+
+describe('message box: Antigravity', () => {
+  it('is always off for an Antigravity agent, with a plain reason', () => {
+    expect(composerMode(agent({ provider: 'antigravity' }), ON)).toEqual({ kind: 'off', text: ANTIGRAVITY_NO_MESSAGES });
+    expect(ANTIGRAVITY_NO_MESSAGES).toContain('not available for Antigravity');
   });
 });

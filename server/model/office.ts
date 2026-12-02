@@ -119,6 +119,13 @@ export interface SubInput {
   title?: string;
   background: boolean;
   startedAt: number;
+  /**
+   * A coworker run by another tool (e.g. an Antigravity run started from a shell command of the parent): its own tool
+   * and account. Absent = the parent's (every subagent of the tool itself). Only another tool is passed here (the
+   * default one is never written, as in AgentInfo.provider).
+   */
+  provider?: Provider;
+  account?: string;
 }
 
 interface AgentRecord {
@@ -581,7 +588,42 @@ export class Office {
     this.markDirty();
   }
 
+  /**
+   * Takes a main agent out of the office at once, with no "ended the session" notice and no offline grace: it turned
+   * out to be another agent's coworker (an Antigravity run whose parent showed up late) and comes back right away as
+   * a sub under the same id. Its subagents go with it. False = no such main agent.
+   */
+  dropMainQuietly(id: string): boolean {
+    const rec = this.agents.get(id);
+    if (!rec || rec.info.kind !== 'main') return false;
+    for (const sub of this.descendants(id)) this.agents.delete(sub.info.id);
+    this.agents.delete(id);
+    const occupied = new Set([...this.agents.values()].map((r) => r.info.roomId));
+    if (!occupied.has(rec.info.roomId)) {
+      this.rooms.delete(rec.info.roomId);
+      this.recomputeRoomNames();
+    }
+    this.markDirty();
+    return true;
+  }
+
   // ---------------------------------------------------------------- subagents
+
+  /**
+   * Moves a sub to another parent of the same session (e.g. a coworker whose shell command is now published by the
+   * main agent because the subagent that started it left). It takes the new parent's room.
+   */
+  moveSub(id: string, parentId: string): boolean {
+    const rec = this.agents.get(id);
+    const parent = this.agents.get(parentId);
+    if (!rec || !parent || rec.info.kind !== 'sub' || id === parentId) return false;
+    if (rec.info.parentId === parentId) return true;
+    if (this.descendants(id).some((d) => d.info.id === parentId)) return false;
+    rec.info.parentId = parentId;
+    rec.info.roomId = parent.info.roomId;
+    this.markDirty();
+    return true;
+  }
 
   addSub(p: SubInput): boolean {
     const parent = this.agents.get(p.parentId);
@@ -602,7 +644,7 @@ export class Office {
       look: person.look,
       role: p.role,
       sessionId: p.sessionId,
-      account: parent.info.account,
+      account: p.account ?? parent.info.account,
       status: 'working',
       recent: [],
       tasks: [],
@@ -612,7 +654,8 @@ export class Office {
       stats: zeroStats(),
       seed: hash32(p.id),
     };
-    if (parent.info.provider) info.provider = parent.info.provider;
+    const provider = p.provider ?? parent.info.provider;
+    if (provider) info.provider = provider;
     if (p.title) info.title = p.title;
     if (p.background) info.background = true;
     this.agents.set(p.id, { info, history: [], turnStart: now });

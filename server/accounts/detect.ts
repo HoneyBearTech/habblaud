@@ -228,6 +228,11 @@ const ALIAS_TOOLS: Record<Provider, { invokes: RegExp; dir: RegExp }> = {
     invokes: /(?:^|[\s;&|(])(?:[\w.~/-]*\/)?copilot(?=$|[\s;&|)])/,
     dir: /\bCOPILOT_HOME=(?:"([^"]*)"|'([^']*)'|([^\s;&|]+))/,
   },
+  // Antigravity has no known variable for another folder: every `agy` alias is the default folder's.
+  antigravity: {
+    invokes: /(?:^|[\s;&|(])(?:[\w.~/-]*\/)?agy(?=$|[\s;&|)])/,
+    dir: /(?!)/,
+  },
 };
 
 /**

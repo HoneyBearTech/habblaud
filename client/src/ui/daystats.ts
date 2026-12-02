@@ -651,10 +651,10 @@ export class DayPanel implements UiComponent {
     return c.el;
   }
 
-  /** Chip style of the account's tool: 'codex' or 'copilot' (hollow chips), undefined for the default one. */
-  private chipProvider(id: string): 'codex' | 'copilot' | undefined {
+  /** Chip style of the account's tool: 'codex', 'copilot' or 'antigravity' (hollow chips), undefined for the default one. */
+  private chipProvider(id: string): 'codex' | 'copilot' | 'antigravity' | undefined {
     const p = accountProvider(this.ctx.account(id), id);
-    return p === 'codex' || p === 'copilot' ? p : undefined;
+    return p === 'codex' || p === 'copilot' || p === 'antigravity' ? p : undefined;
   }
 
   /** Codex account: the one in the snapshot says so; an account that already left, the shape of the id (".codex"). */

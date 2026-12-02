@@ -110,10 +110,24 @@ const CODEX_CHIP_BG = '#161b26';
 const CODEX_BADGE = 'CODEX';
 /** "COPILOT" badge of the labels, the same glass with a cool tint. */
 const COPILOT_BADGE = 'COPILOT';
+/** "ANTIGRAVITY" badge of the labels, the same glass with a violet tint. */
+const ANTIGRAVITY_BADGE = 'ANTIGRAVITY';
 
-/** Tool badge of a character's label (Codex or Copilot), or undefined. */
-function toolBadge(provider: string | undefined): string | undefined {
-  return provider === 'codex' ? CODEX_BADGE : provider === 'copilot' ? COPILOT_BADGE : undefined;
+/** Tool badge of a character's label (Codex, Copilot or Antigravity), or undefined. */
+export function toolBadge(provider: string | undefined): string | undefined {
+  return provider === 'codex' ? CODEX_BADGE : provider === 'copilot' ? COPILOT_BADGE : provider === 'antigravity' ? ANTIGRAVITY_BADGE : undefined;
+}
+
+/** Hexagon with pointy left and right ends (the Antigravity chip). */
+function hexagon(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.25, y);
+  ctx.lineTo(x + w * 0.75, y);
+  ctx.lineTo(x + w, y + h / 2);
+  ctx.lineTo(x + w * 0.75, y + h);
+  ctx.lineTo(x + w * 0.25, y + h);
+  ctx.lineTo(x, y + h / 2);
+  ctx.closePath();
 }
 
 /** "Stepped" octagon (a square with cut corners, like a rounded pixel). */
@@ -137,7 +151,7 @@ function steppedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
 function accountDot(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, acc: { color: string; provider?: string }): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  if (acc.provider === 'codex' || acc.provider === 'copilot') {
+  if (acc.provider === 'codex' || acc.provider === 'copilot' || acc.provider === 'antigravity') {
     ctx.fillStyle = CODEX_CHIP_BG;
     ctx.fill();
     ctx.lineWidth = Math.max(1.2, r * 0.55);
@@ -917,6 +931,7 @@ export class Overlay {
     const sub = ch.info.kind === 'sub';
     const codex = ch.info.provider === 'codex' || acc?.provider === 'codex';
     const copilot = ch.info.provider === 'copilot' || acc?.provider === 'copilot';
+    const agy = ch.info.provider === 'antigravity' || acc?.provider === 'antigravity';
     const { nameW, chipW, badgeW, codexW } = this.labelWidth(l);
     const { x, y, w, h } = l;
     const selected = sel.agent === ch.id;
@@ -934,6 +949,20 @@ export class Overlay {
       ctx.strokeStyle = acc.color;
       steppedRect(ctx, cx + 0.75, y + h / 2 - 4.25, 8.5, 8.5, 1.6);
       ctx.stroke();
+      ctx.font = CHIP_FONT;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = acc.color;
+      ctx.fillText(acc.short.slice(0, 1), cx + 5, y + h / 2 + 0.5);
+      ctx.textAlign = 'left';
+      cx += chipW;
+    } else if (acc && agy) {
+      // Antigravity: hollow hexagon (ring and letter in the account color), as in the panels.
+      hexagon(ctx, cx, y + h / 2 - 5, 10, 10);
+      ctx.fillStyle = acc.color;
+      ctx.fill();
+      hexagon(ctx, cx + 1.5, y + h / 2 - 3.5, 7, 7);
+      ctx.fillStyle = CODEX_CHIP_BG;
+      ctx.fill();
       ctx.font = CHIP_FONT;
       ctx.textAlign = 'center';
       ctx.fillStyle = acc.color;
@@ -991,12 +1020,12 @@ export class Overlay {
     }
     const tool = toolBadge(ch.info.provider);
     if (codexW && tool) {
-      ctx.fillStyle = tool === COPILOT_BADGE ? 'rgba(110,160,255,0.22)' : 'rgba(255,255,255,0.16)';
+      ctx.fillStyle = tool === COPILOT_BADGE ? 'rgba(110,160,255,0.22)' : tool === ANTIGRAVITY_BADGE ? 'rgba(176,132,255,0.24)' : 'rgba(255,255,255,0.16)';
       ctx.beginPath();
       ctx.roundRect(cx, y + 3, codexW, h - 6, 3);
       ctx.fill();
       ctx.font = BADGE_FONT;
-      ctx.fillStyle = tool === COPILOT_BADGE ? '#dbe7ff' : '#e8ecf5';
+      ctx.fillStyle = tool === COPILOT_BADGE ? '#dbe7ff' : tool === ANTIGRAVITY_BADGE ? '#ece3ff' : '#e8ecf5';
       ctx.fillText(tool, cx + 3.5, y + h / 2 + 0.5);
     }
   }

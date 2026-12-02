@@ -675,6 +675,55 @@ modèle, tokens, terminal et historique. La puce du compte Copilot est ronde et 
   Docker, `npm run docker:up` monte seulement `session-state/` et `open-sessions-state.json` de chaque dossier, en
   lecture seule.
 
+### Antigravity
+
+Les conversations d'Antigravity CLI (`agy`) apparaissent aussi dans le bureau : personnage, salle du projet, activité
+et titre. La pastille du compte Antigravity est un hexagone creux à la couleur du compte et les personnages portent
+l'étiquette **ANTIGRAVITY**.
+
+- **Sans rien installer**, Habblaud lit seulement les bases de conversation qu'Antigravity écrit dans
+  `~/.gemini/antigravity-cli/conversations/` (`<id>.db` et son `<id>.db-wal`). Rien d'autre de ce dossier n'est ouvert :
+  connexion, réglages, journaux et le reste restent intacts. Les fichiers ne sont jamais ouverts sur place : une
+  conversation qui a changé est copiée dans un dossier temporaire privé, lue là et la copie est supprimée aussitôt ; le
+  dossier disparaît quand Habblaud s'arrête. La lecture a besoin du `node:sqlite` intégré à Node (Node 22.13 ou plus
+  récent) ; sans lui, Habblaud écrit une ligne dans le journal et n'affiche que les exécutions imbriquées ci-dessous.
+  Un lien symbolique n'est suivi que s'il reste dans `conversations/`. Une conversation de plus de 48 Mo est ignorée,
+  avec un avertissement dans le journal.
+- **État :** au travail tant qu'une étape tourne ou que la conversation a été écrite dans les 5 dernières secondes,
+  inactif quand la dernière étape est une réponse terminée. Une conversation inactive et inchangée pendant 30 minutes
+  quitte le bureau. La première demande est le titre ; chaque appel d'outil (une commande, un fichier lu ou écrit, une
+  recherche web) est la ligne d'activité.
+- **Exécutions imbriquées (collègues) :** une exécution d'`agy` lancée depuis une commande shell d'une session de
+  l'outil principal (pas Codex ni Copilot, qui ne suivent pas leurs commandes shell), ou d'un de ses sous-agents,
+  apparaît comme collègue de cet agent, avec l'étiquette ANTIGRAVITY et la pastille du compte Antigravity. Une
+  conversation rejoint une commande quand :
+  - l'agent attend cette commande en ce moment ;
+  - la conversation a commencé au plus 5 secondes avant la commande, pendant qu'elle tourne encore ;
+  - le dossier de la conversation est le dossier de l'agent lui-même, ou apparaît dans le texte de la commande (`~` et
+    `$HOME` compris). Les commandes sont gardées coupées à 300 caractères : un dossier écrit après ne correspond que
+    comme dossier de l'agent lui-même.
+
+  Une correspondance par le texte de la commande l'emporte sur une par dossier seulement, puis la commande la plus
+  récente ; chaque conversation rejoint au plus un agent. Une nouvelle conversation attend jusqu'à 3 secondes son
+  parent avant d'apparaître seule. Une fois collègue, toujours collègue : quand la commande se termine, elle est marquée
+  terminée et part comme les autres sous-agents, et ne revient jamais seule. Si la commande lance `agy` elle-même
+  (aussi après `cd ... &&`, `env` ou `NOM=valeur`) mais qu'aucune conversation n'est visible (par exemple dans Docker
+  sans le dossier monté, ou sans `node:sqlite`), un collègue avec la commande comme titre apparaît quand même, sans
+  activité en direct et avec la pastille du compte du parent. Après un redémarrage de Habblaud, une conversation récente
+  d'une exécution imbriquée déjà terminée peut apparaître seule ; une exécution encore en cours revient sous sa session
+  dès que les commandes de la session sont relues.
+- **Historique :** les conversations des 7 derniers jours sont listées avec titre, dossier et heure ; en ouvrir une
+  n'affiche que ce résumé, sans relecture.
+- **Non pris en charge :** les tokens et le coût (les fichiers contiennent des nombres qui ressemblent à de l'usage, mais
+  ce qu'ils comptent n'a pas pu être confirmé), la barre d'usage sur 5 heures et à la semaine (les fichiers n'ont pas de
+  données de limite d'usage), la vue terminal, la relecture de l'historique et les livraisons (il n'y a pas de
+  transcription texte), les messages et les approbations depuis le bureau, et l'imbrication des exécutions lancées
+  depuis des sessions Codex ou Copilot. Les agents et collègues Antigravity ne sont pas envoyés à
+  [Habblaud World](#habblaud-world).
+- `HABBLAUD_ANTIGRAVITY_DIRS` (séparé par des virgules, un dossier par compte) remplace la détection et
+  `HABBLAUD_ANTIGRAVITY=0` désactive Antigravity. Dans Docker, `npm run docker:up` ne monte que `conversations/` de
+  chaque dossier, en lecture seule.
+
 ### GitHub dans le bureau
 
 Ce que les agents font sur GitHub anime la salle du projet, sans token et sans accès à Internet : Habblaud lit dans les
@@ -805,13 +854,15 @@ Tout fonctionne sans rien configurer. Si vous avez besoin d'ajuster quelque chos
 | `HABBLAUD_COPILOT` | activé | `0` désactive Copilot CLI dans le bureau. |
 | `HABBLAUD_COPILOT_DIRS` | détection automatique | Dossiers de Copilot CLI, séparés par des virgules (à la place de `COPILOT_HOME` ou `~/.copilot`). |
 | `HABBLAUD_COPILOT_CREDIT_LIMIT` | — | Forfait mensuel de crédits IA de Copilot (un nombre positif, p. ex. `1500` pour Pro) pour la barre de la carte d'utilisation. Sans lui, la carte n'affiche que les crédits utilisés. |
+| `HABBLAUD_ANTIGRAVITY` | activé | `0` désactive Antigravity CLI dans le bureau (ses conversations et ses exécutions imbriquées). |
+| `HABBLAUD_ANTIGRAVITY_DIRS` | détection automatique | Dossiers d'Antigravity CLI, séparés par des virgules, un par compte (au lieu de `~/.gemini/antigravity-cli`). |
 | `HABBLAUD_UPDATE_CHECK` | activé | `0` désactive la vérification de nouvelle version (une requête aux releases du dépôt sur GitHub toutes les 6 h). |
 | `HABBLAUD_LANG` | langue du système, sinon `en` | Langue des textes générés par le serveur (activités, alertes, journaux) : `pt-BR`, `en`, `es` ou `fr`. L'interface suit le navigateur ou le choix fait dans Réglages › Langue. Voir [Langues](#langues). |
 | `HABBLAUD_ACCOUNTS` | — | JSON pour personnaliser le nom, la lettre ou la couleur, associé par le nom du dossier du compte. Ex. : `[{"id":".claude-conta2","name":"Trabalho","short":"T","color":"#5cc97b"}]`. |
 
 **Dans Docker**, sont prises en compte `HABBLAUD_PORT`, `HABBLAUD_BIND`, `HABBLAUD_ALLOWED_HOSTS`, `HABBLAUD_DEMO`, `HABBLAUD_TERMINAL`,
-`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, les `HABBLAUD_WORLD*` et les
-`HABBLAUD_REMOTE_*` (dans le `.env` ou dans l'environnement) ainsi que `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_USAGE_DIR` et
+`HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_ANTIGRAVITY`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, les `HABBLAUD_WORLD*` et les
+`HABBLAUD_REMOTE_*` (dans le `.env` ou dans l'environnement) ainsi que `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` et
 `HABBLAUD_ACCOUNTS` (lues par `docker:up` sur l'hôte) ; les autres sont fixées à l'intérieur du conteneur. Options : `npm run docker:up -- --no-build` (démarre sans reconstruire),
 `npm run docker:down` (arrête) et `npm run docker:logs` (suit les journaux).
 

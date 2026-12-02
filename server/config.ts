@@ -54,6 +54,11 @@ export interface ServerConfig {
   codex: boolean;
   /** Watches the Copilot CLI sessions (sources/copilot/); HABBLAUD_COPILOT=0 turns it off. */
   copilot: boolean;
+  /**
+   * Watches the Antigravity CLI conversations (sources/antigravity/) and its runs nested in tracked shell commands;
+   * HABBLAUD_ANTIGRAVITY=0 turns it off.
+   */
+  antigravity: boolean;
   /** Second port, with login, for the phone on the local network (http/remote.ts); absent = off. */
   remote?: RemoteConfig;
   /** Why remote access stayed off when the variables are incomplete. */
@@ -253,6 +258,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     updateCheck: !env.HABBLAUD_UPDATE_CHECK?.trim() || isTruthy(env.HABBLAUD_UPDATE_CHECK),
     codex: !env.HABBLAUD_CODEX?.trim() || isTruthy(env.HABBLAUD_CODEX),
     copilot: !env.HABBLAUD_COPILOT?.trim() || isTruthy(env.HABBLAUD_COPILOT),
+    antigravity: !env.HABBLAUD_ANTIGRAVITY?.trim() || isTruthy(env.HABBLAUD_ANTIGRAVITY),
     remote: remote.config,
     remoteWarning: remote.warning,
     world: parseWorldConfig(env, argv),
