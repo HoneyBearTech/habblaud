@@ -40,6 +40,9 @@ import { CodexSource } from './sources/codex/source';
 import { discoverCopilotDirs } from './sources/copilot/accounts';
 import { CopilotHistory } from './sources/copilot/history';
 import { CopilotSource } from './sources/copilot/source';
+import { discoverAntigravityDirs } from './sources/antigravity/accounts';
+import { AntigravityHistory } from './sources/antigravity/history';
+import { AntigravitySource } from './sources/antigravity/source';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -149,6 +152,12 @@ const codexLive: CodexLive | undefined = codex;
 const copilotDirs = config.copilot ? discoverCopilotDirs(process.env, config.home) : [];
 const copilot = copilotDirs.length ? new CopilotSource({ accounts, office, dirs: copilotDirs, env: process.env, home: config.home }) : undefined;
 if (copilot) agents.add(copilot);
+// Antigravity CLI (sources/antigravity/): read-only from copies of its conversation databases, after Copilot
+// (HABBLAUD_ANTIGRAVITY=0 turns it off). On even with no Antigravity folder: a shell command that runs `agy` still
+// shows a coworker of its session.
+const antigravityDirs = config.antigravity ? discoverAntigravityDirs(process.env, config.home) : [];
+const antigravity = config.antigravity ? new AntigravitySource({ accounts, office, dirs: antigravityDirs, env: process.env, home: config.home }) : undefined;
+if (antigravity) agents.add(antigravity);
 late.office = office;
 late.agents = agents;
 // Page that can answer for the office: local Host on the local port; on the remote one, only with permissions allowed.
@@ -207,6 +216,17 @@ const history = config.terminal
   : undefined;
 if (history && codex) history.add(new CodexHistory({ accounts: () => accounts.entriesOf('codex'), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
 if (history && copilot) history.add(new CopilotHistory({ accounts: () => accounts.entriesOf('copilot'), openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid) }));
+const antigravityReader = antigravity?.reads() ? antigravity.copyReader() : undefined;
+if (history && antigravity && antigravityReader) {
+  history.add(
+    new AntigravityHistory({
+      accounts: () => accounts.entriesOf('antigravity'),
+      reader: antigravityReader,
+      stateOf: (acc, id, sig) => antigravity.stateOf(acc, id, sig),
+      openAgentOf: (acc, sid) => openMainAgent(office.list(), acc, sid),
+    }),
+  );
+}
 // Deliveries: the end of each request, read from the history transcripts (same lock as the terminal). The delivered
 // files are read here (Node, or account folder mounted in Docker) or by the host helper.
 const deliveries = history
@@ -509,6 +529,18 @@ server.listen(config.port, config.host, () => {
     for (const a of copilotAccounts) log.info(tr('   Copilot account {0} ({1}): {2}', [a.detected.short, a.id, a.detected.configDir]));
   } else {
     log.info(tr('   Copilot: {0}.', [config.copilot ? tr('no Copilot folder found (set HABBLAUD_COPILOT_DIRS)') : tr('off (HABBLAUD_COPILOT=0)')]));
+  }
+  if (antigravity?.reads()) {
+    const agyAccounts = antigravity.accountEntries();
+    const open = antigravity.sources().reduce((n, s) => n + s.sessions, 0);
+    log.info(tr('   Antigravity: {0} account(s), {1} open conversation(s).', [agyAccounts.length, open]));
+    for (const a of agyAccounts) log.info(tr('   Antigravity account {0} ({1}): {2}', [a.detected.short, a.id, a.detected.configDir]));
+  } else if (antigravity && antigravityDirs.length) {
+    log.info(tr('   Antigravity: conversations not read (node:sqlite missing); only nested `agy` commands are shown.'));
+  } else {
+    log.info(
+      tr('   Antigravity: {0}.', [config.antigravity ? tr('no Antigravity folder found (set HABBLAUD_ANTIGRAVITY_DIRS); only nested `agy` commands are shown') : tr('off (HABBLAUD_ANTIGRAVITY=0)')]),
+    );
   }
   if (office.isDemo()) log.info(tr('   Demo mode on (simulated agents mixed in with the real ones).'));
   if (config.terminal) log.info(tr('   Terminal: on (local access only).'));
