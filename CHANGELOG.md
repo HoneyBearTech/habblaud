@@ -12,20 +12,23 @@ versioning](https://semver.org/): a fix bumps the last number (0.2.**1**), a new
 
 ### Added
 
-- **Antigravity CLI conversations in the office.** Each recent Antigravity CLI (`agy`) conversation gets a character
-  in its project room, with the first prompt as title and each tool call (command, file, web search) as its activity;
-  it is idle after the final reply and leaves after 30 minutes without changes. The characters carry an ANTIGRAVITY tag
-  and the account a hollow hexagon chip. Habblaud reads only `conversations/<id>.db` and its `-wal` from
+- **Antigravity CLI conversations in the office.** Each recent Antigravity CLI (`agy`) conversation gets a character in
+  its project room, with the first prompt as title and each tool call (command, file, web search) as its activity; it is
+  idle after the final reply and leaves after 30 minutes without changes. The characters carry an ANTIGRAVITY tag and
+  the account a hollow hexagon chip. Habblaud reads only `conversations/<id>.db` and its `-wal` from
   `~/.gemini/antigravity-cli` (or the folders in `HABBLAUD_ANTIGRAVITY_DIRS`), always from a private temporary copy that
-  is deleted right after reading; `HABBLAUD_ANTIGRAVITY=0` turns it off. It needs Node 22.13 or newer (`node:sqlite`);
-  on older Node only the nested runs below show. In Docker only `conversations/` is mounted, read-only. The history
-  lists past conversations (title, folder, time) without playback. Not supported: tokens and cost, usage bars, the
-  terminal view, deliveries, messages and approvals from the office; Antigravity agents are not sent to Habblaud World.
-- **Antigravity runs as coworkers.** An `agy` run started from a shell command of a session of the main tool (or one
-  of its subagents) shows up as that agent's coworker, matched by the command's running time and the conversation's
-  folder (the agent's own, or one written in the command). When the command ends, the coworker delivers and leaves. A
-  command that runs `agy` with no conversation in sight (for example in Docker without the folder) still shows a
-  coworker with the command as its title.
+  is deleted right after reading (a conversation over 48 MB is skipped, with one warning); `HABBLAUD_ANTIGRAVITY=0`
+  turns it off. It needs Node 22.13 or newer (`node:sqlite`); on older Node only the nested runs below show. In Docker
+  only `conversations/` is mounted, read-only. The history lists past conversations (title, folder, time) without
+  playback. Not supported: tokens and cost, usage bars, the terminal view, deliveries, messages and approvals from the
+  office; the deliveries list says so when Antigravity agents are in the office. Antigravity agents are not sent to
+  Habblaud World.
+- **Antigravity runs as coworkers.** An `agy` run started from a shell command of a session of the main tool (or one of
+  its subagents) shows up as that agent's coworker, matched by the command's running time and the conversation's folder
+  (the agent's own, or one written in the command). It stays a coworker when the command goes to the background, and a
+  run still going when Habblaud restarts moves back under its session. When the command ends, the coworker delivers and
+  leaves. A command that runs `agy` with no conversation in sight (for example in Docker without the folder) still shows
+  a coworker with the command as its title.
 - **GitHub Copilot CLI sessions in the office.** Each open Copilot CLI session gets a character in its project room,
   with activity, title, model, tokens, terminal and history, and raises a hand when Copilot asks for an approval. Habblaud
   reads only `session-state/<session>/events.jsonl`, `workspace.yaml` and `open-sessions-state.json` from `~/.copilot`

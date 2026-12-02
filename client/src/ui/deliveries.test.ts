@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivals, fileUrl, parseDeliveries, projectName, unseenCount, workLine } from './deliveries';
+import { antigravityNote, arrivals, fileUrl, parseDeliveries, projectName, unseenCount, workLine } from './deliveries';
 
 const d = (id: string, finishedAt: number, extra: object = {}) => ({ id, headline: 'h', text: 't', finishedAt, startedAt: finishedAt - 600_000, tools: 3, edited: 0, attachments: [], request: '', account: 'a', sessionId: 's', ...extra });
 
@@ -19,5 +19,10 @@ describe('deliveries in the browser', () => {
     expect(workLine({ tools: 4, edited: 0, startedAt: 0, finishedAt: 5_000 })).toBe('4 steps');
     expect(fileUrl({ id: 'ab12' })).toBe('/api/deliveries/file/ab12');
     expect(projectName('/Users/a/Coding/proj/')).toBe('proj');
+  });
+  it('with Antigravity agents in the office the list says their deliveries are not available', () => {
+    expect(antigravityNote(undefined)).toBeUndefined();
+    expect(antigravityNote([{}, { provider: 'codex' }, { provider: 'copilot' }])).toBeUndefined();
+    expect(antigravityNote([{}, { provider: 'antigravity' }])).toBe('Deliveries are not available for Antigravity: it keeps no text transcript to read them from.');
   });
 });
