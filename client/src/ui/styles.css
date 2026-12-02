@@ -1224,6 +1224,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Antigravity: short name of the model group the bar shows (the group closest to that limit). */
+.ui-meter__tag {
+  margin-right: 4px;
+  color: var(--ui-muted);
+}
+
+.ui-meter__tag:empty {
+  display: none;
+}
+
 .ui-meter.is-renewed .ui-meter__reset {
   color: var(--ui-muted);
   font-style: italic;
@@ -1391,6 +1401,22 @@
   border-top: 1px solid var(--ui-line);
   font-size: 11.5px;
   color: #c9d1e2;
+}
+
+/* Antigravity: each model group with its own two bars. */
+.ui-usage-tip__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.ui-usage-tip__group-name {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  font-weight: 650;
 }
 
 .ui-usage-tip__setup {
