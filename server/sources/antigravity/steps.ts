@@ -288,13 +288,16 @@ export interface ConversationState {
   activities: StepActivity[];
 }
 
-/** Decodes the rows of a conversation into its state. Unknown step types and broken rows are skipped. */
-export function conversationState(rows: readonly StepRow[], trajectory: TrajectoryInfo, idPrefix: string): ConversationState {
+/**
+ * Decodes the rows of a conversation into its state. Unknown step types and broken rows are skipped. `earlierToolSteps`:
+ * tool steps that were not read (before the latest rows, files.ts MAX_STEP_ROWS), added to the tool count.
+ */
+export function conversationState(rows: readonly StepRow[], trajectory: TrajectoryInfo, idPrefix: string, earlierToolSteps = 0): ConversationState {
   const steps = rows
     .map(decodeStep)
     .filter((s): s is Step => !!s)
     .sort((a, b) => a.idx - b.idx);
-  const state: ConversationState = { lastIdx: -1, turnOver: false, busy: false, stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 }, activities: [] };
+  const state: ConversationState = { lastIdx: -1, turnOver: false, busy: false, stats: { toolCalls: earlierToolSteps, tokensIn: 0, tokensOut: 0, subagents: 0 }, activities: [] };
   if (trajectory.cwd) state.cwd = trajectory.cwd;
   let known: Step | undefined;
   for (const s of steps) {

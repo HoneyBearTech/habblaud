@@ -7,7 +7,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SqliteModule } from '../sources/antigravity/files';
 import { tempDir } from './fixtures';
 
-export const sqlite = process.getBuiltinModule('node:sqlite') as SqliteModule;
+const loaded = process.getBuiltinModule?.('node:sqlite') as SqliteModule | undefined;
+/** node:sqlite is here (Node 22.13 or newer): tests that build databases are skipped without it (Node 22.12). */
+export const HAS_SQLITE = typeof loaded?.DatabaseSync === 'function';
+/** node:sqlite; only use it in tests skipped when !HAS_SQLITE. */
+export const sqlite = loaded as SqliteModule;
 
 /** Synthetic conversation id (UUID shape). */
 export function conversationId(n: number): string {

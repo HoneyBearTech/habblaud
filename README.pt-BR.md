@@ -650,7 +650,7 @@ O chip da conta do Antigravity é um hexágono vazado na cor da conta e os perso
   copiada para uma pasta temporária privada, lida lá e a cópia é apagada na hora; a pasta some quando o Habblaud para.
   A leitura precisa do `node:sqlite` embutido no Node (Node 22.13 ou mais novo); sem ele o Habblaud registra uma linha
   no log e mostra só as execuções aninhadas abaixo. Um link simbólico só é seguido se continuar dentro de
-  `conversations/`.
+  `conversations/`. Uma conversa com mais de 48 MB é ignorada, com um aviso no log.
 - **Estado:** trabalhando enquanto um passo roda ou a conversa foi gravada nos últimos 5 segundos, ocioso quando o
   último passo é uma resposta terminada. Uma conversa ociosa e sem mudança por 30 minutos sai do escritório. O primeiro
   pedido é o título; cada chamada de ferramenta (um comando, um arquivo lido ou gravado, uma busca na web) é a linha de

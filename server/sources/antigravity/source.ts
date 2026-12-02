@@ -28,7 +28,7 @@ import { errMsg, log } from '../../log';
 import type { Office, TranscriptSummary } from '../../model/office';
 import type { AgentSource } from '../source';
 import { detectAntigravityAccounts } from './accounts';
-import { conversationSig, CONVERSATIONS_DIR, conversationsDir, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, sameSig, type FileSig, type SqliteModule } from './files';
+import { conversationSig, CONVERSATIONS_DIR, conversationsDir, CopyReader, isAntigravityHome, lastWriteOf, listConversationIds, loadSqlite, removeStaleCopies, sameSig, type FileSig, type SqliteModule } from './files';
 import { commandHomes, matchParent, parentJobs, placeholderTitle, runsAgy, stableJobId, type ParentJob } from './nested';
 import { conversationState, decodeTrajectory, type ConversationState } from './steps';
 import { tr } from '../../../shared/i18n';
@@ -121,7 +121,9 @@ export class AntigravitySource implements AgentSource {
     this.useWatch = opts.watch ?? true;
     const env = opts.env ?? process.env;
     const home = opts.home ?? env.HOME ?? '';
-    const sqlite = opts.sqlite === undefined ? loadSqlite() : (opts.sqlite ?? undefined);
+    // Loaded only with an Antigravity folder to read: with none, no ExperimentalWarning at startup (the placeholder
+    // coworkers below don't need it).
+    const sqlite = opts.sqlite === undefined ? (opts.dirs.length ? loadSqlite() : undefined) : (opts.sqlite ?? undefined);
     const dirs = sqlite ? opts.dirs : [];
     // Without node:sqlite: nothing is read (the server's startup summary says so in one line; sources() gives the reason).
     if (!sqlite && opts.dirs.length) this.off = tr('node:sqlite is not available (Node 22.13 or newer needed)');
@@ -151,6 +153,8 @@ export class AntigravitySource implements AgentSource {
   }
 
   start(): void {
+    // Copies left in the temporary folder by a Habblaud that was killed before stop().
+    if (this.reader) removeStaleCopies(this.opts.tmpRoot);
     this.boot();
     this.timer = setInterval(() => this.safePoll(), this.opts.pollMs ?? 1_000);
     this.timer.unref?.();
@@ -305,7 +309,7 @@ export class AntigravitySource implements AgentSource {
     const data = this.reader?.read(c.acc.dir, c.id);
     if (!data) return; // missing, moving or unreadable: tried again on the next poll
     c.readSig = data.sig;
-    c.state = conversationState(data.rows, decodeTrajectory(data.trajectory), c.key);
+    c.state = conversationState(data.rows, decodeTrajectory(data.trajectory), c.key, data.earlierToolSteps);
   }
 
   /** Status from the steps and the last write. */

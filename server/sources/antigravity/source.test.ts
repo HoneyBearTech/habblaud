@@ -1,15 +1,15 @@
 // Antigravity source integration: a temporary Antigravity folder (synthetic SQLite conversations), the AccountsService
 // and the Office, with parents that track their shell commands (Office.setShells).
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, ShellJob } from '../../../shared/types';
 import { AccountsService } from '../../accounts/service';
 import { setQuiet } from '../../log';
 import { NameStore } from '../../model/names';
 import { Office } from '../../model/office';
-import { antigravityHome, conversationId, sqlite, T, type StepSpec } from '../../test/antigravity-fixtures';
+import { antigravityHome, conversationId, HAS_SQLITE, sqlite, T, type StepSpec } from '../../test/antigravity-fixtures';
 import { tempDir } from '../../test/fixtures';
 import { AntigravitySource, HOLD_MS, PLACEHOLDER_DELAY_MS, QUIET_WINDOW_MS, RECENT_WRITE_MS } from './source';
 
@@ -26,7 +26,7 @@ afterEach(() => {
   cleanups = [];
 });
 
-function setup(opts: { sqlite?: null; dirs?: 'none' } = {}) {
+function setup(opts: { sqlite?: null | 'auto'; dirs?: 'none' } = {}) {
   const h = antigravityHome();
   cleanups.push(h.cleanup);
   const tmp = tempDir('habblaud-agy-src-');
@@ -53,7 +53,7 @@ function setup(opts: { sqlite?: null; dirs?: 'none' } = {}) {
     home: h.home,
     now,
     watch: false,
-    sqlite: opts.sqlite === null ? null : sqlite,
+    ...(opts.sqlite === 'auto' ? {} : { sqlite: opts.sqlite === null ? null : sqlite }),
     tmpRoot: tmp.dir,
   });
   cleanups.unshift(() => source.stop());
@@ -106,7 +106,7 @@ function fingerprint(dir: string): Record<string, string> {
   return out;
 }
 
-describe('Antigravity source: main agents', () => {
+describe.skipIf(!HAS_SQLITE)('Antigravity source: main agents', () => {
   it('a conversation: main agent in its folder, with the first prompt as title, the tool activity and the account', () => {
     const ctx = setup();
     const t0 = ctx.now();
@@ -193,9 +193,17 @@ describe('Antigravity source: main agents', () => {
     ctx.source.stop();
     expect(existsSync(folder!)).toBe(false);
   });
+  it('start() removes the temporary folders a killed Habblaud left behind', () => {
+    const ctx = setup();
+    const stale = join(ctx.tmp, 'habblaud-antigravity-999999-AbC123');
+    mkdirSync(stale);
+    writeFileSync(join(stale, '1.db'), 'x');
+    ctx.source.start();
+    expect(existsSync(stale)).toBe(false);
+  });
 });
 
-describe('Antigravity source: nested runs (coworkers)', () => {
+describe.skipIf(!HAS_SQLITE)('Antigravity source: nested runs (coworkers)', () => {
   it('matched by the parent folder: a coworker with the Antigravity tag and account; done when the command ends; never a main', () => {
     const ctx = setup();
     ctx.parent('m1', '/p/app');
@@ -397,13 +405,30 @@ describe('Antigravity source: placeholder coworker', () => {
     expect(ctx.agent('m1#agy:toolu_ph')?.status).toBe('done');
   });
 
+  it('with no Antigravity folder node:sqlite is never loaded (no warning at startup); placeholders still work', () => {
+    const load = vi.spyOn(process, 'getBuiltinModule');
+    try {
+      const ctx = setup({ sqlite: 'auto', dirs: 'none' });
+      ctx.parent('m1', '/p/app');
+      ctx.source.start();
+      ctx.office.setShells('m1', [job('j1', ctx.now(), 'agy -p "x"')]);
+      ctx.advance(PLACEHOLDER_DELAY_MS);
+      ctx.poll();
+      expect(ctx.agent('m1#agy:j1')?.status).toBe('working');
+      expect(load.mock.calls.filter(([id]) => String(id).includes('sqlite'))).toEqual([]);
+      expect(ctx.source.copyReader()).toBeUndefined();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it('without node:sqlite the account is listed with the reason', () => {
     const ctx = setup({ sqlite: null });
     expect(ctx.source.reads()).toBe(false);
     expect(ctx.source.sources()).toMatchObject([{ label: ACC, provider: 'antigravity', ok: false, error: expect.stringMatching(/node:sqlite/) }]);
   });
 
-  it('a conversation that matches the command replaces its placeholder', () => {
+  it.skipIf(!HAS_SQLITE)('a conversation that matches the command replaces its placeholder', () => {
     const ctx = setup();
     ctx.parent('m1', '/p/app');
     ctx.source.boot();

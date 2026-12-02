@@ -1,10 +1,12 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { antigravityHome, conversationId, sqlite, T } from '../../test/antigravity-fixtures';
+import { basename, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { antigravityHome, conversationId, HAS_SQLITE, sqlite, T } from '../../test/antigravity-fixtures';
 import { tempDir } from '../../test/fixtures';
-import { conversationFiles, conversationsDir, conversationSig, CopyReader, isAntigravityHome, listConversationIds, loadSqlite } from './files';
+import { log } from '../../log';
+import { conversationFiles, conversationsDir, conversationSig, CopyReader, isAntigravityHome, listConversationIds, loadSqlite, removeStaleCopies } from './files';
+import { conversationState, decodeTrajectory } from './steps';
 
 const C1 = conversationId(1);
 const T0 = Date.now() - 60_000;
@@ -38,7 +40,7 @@ function fingerprint(dir: string): Record<string, string> {
 
 const SPEC = { cwd: '/home/user/project', createdAt: T0, steps: [{ idx: 0, type: T.prompt, at: T0, prompt: 'Hello' }] };
 
-describe('Antigravity folder', () => {
+describe.skipIf(!HAS_SQLITE)('Antigravity folder', () => {
   it('is one only with conversations/; ids are <uuid>.db files', () => {
     const h = home();
     expect(isAntigravityHome(h.dir)).toBe(true);
@@ -124,7 +126,7 @@ describe('Antigravity folder', () => {
   });
 });
 
-describe('reading copies', () => {
+describe.skipIf(!HAS_SQLITE)('reading copies', () => {
   it('reads a conversation, including what is still only in its -wal, from a private copy', () => {
     const h = home();
     const db = h.conversation(C1, SPEC, { keepWal: true })!;
@@ -197,11 +199,115 @@ describe('reading copies', () => {
     reader.close();
   });
 
+  it('a conversation larger than the cap is not copied, with one warning; it is read again once it is small enough', () => {
+    const h = home();
+    h.conversation(C1, SPEC);
+    let copies = 0;
+    const warn = vi.spyOn(log, 'warnOnce').mockImplementation(() => undefined);
+    try {
+      const size = statSync(h.pathOf(C1)).size;
+      const reader = new CopyReader(sqlite, tmp(), (from, to) => {
+        copies++;
+        copyFileSync(from, to);
+      }, { maxBytes: size - 1 });
+      expect(reader.read(h.dir, C1)).toBeUndefined();
+      expect(reader.read(h.dir, C1)).toBeUndefined();
+      expect(copies).toBe(0);
+      // One warning per conversation (the second read stops at the remembered signature).
+      expect(warn.mock.calls.filter(([key]) => key.startsWith('antigravity-too-big:'))).toHaveLength(1);
+      expect(warn.mock.calls[0][1]).toContain(C1);
+      reader.close();
+      const bigger = new CopyReader(sqlite, tmp(), undefined, { maxBytes: size });
+      expect(bigger.read(h.dir, C1)?.rows).toHaveLength(1);
+      bigger.close();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('reads only the first prompt and the latest steps; the tool steps before them are counted, not read', () => {
+    const h = home();
+    const steps = [{ idx: 0, type: T.prompt, at: T0, prompt: 'Hello' }];
+    for (let i = 1; i <= 9; i++) steps.push({ idx: i, type: T.tool, at: T0 + i, tool: { name: 'run_command', args: { CommandLine: `echo ${i}` } } } as never);
+    steps.push({ idx: 10, type: T.prompt, at: T0 + 10, prompt: 'Again' });
+    h.conversation(C1, { ...SPEC, steps });
+    const reader = new CopyReader(sqlite, tmp(), undefined, { maxRows: 3 });
+    const data = reader.read(h.dir, C1)!;
+    expect(data.rows.map((r) => r.idx)).toEqual([0, 8, 9, 10]);
+    expect(data.earlierToolSteps).toBe(7);
+    const st = conversationState(data.rows, decodeTrajectory(data.trajectory), 'k', data.earlierToolSteps);
+    expect(st).toMatchObject({ title: 'Hello', lastIdx: 10, stats: { toolCalls: 9 } });
+    reader.close();
+    // Fewer steps than the window: everything, nothing earlier.
+    const all = new CopyReader(sqlite, tmp());
+    expect(all.read(h.dir, C1)).toMatchObject({ earlierToolSteps: 0 });
+    expect(all.read(h.dir, C1)?.rows).toHaveLength(11);
+    all.close();
+  });
+
+  it('a failed read is not copied again until the files move', () => {
+    const h = home();
+    writeFileSync(h.pathOf(C1), 'not a database at all');
+    let copies = 0;
+    const reader = new CopyReader(sqlite, tmp(), (from, to) => {
+      copies++;
+      copyFileSync(from, to);
+    });
+    expect(reader.read(h.dir, C1)).toBeUndefined();
+    const first = copies;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 5; i++) expect(reader.read(h.dir, C1)).toBeUndefined();
+    expect(copies).toBe(first);
+    // The file changes (here: becomes a real conversation): read again.
+    rmSync(h.pathOf(C1));
+    h.conversation(C1, SPEC);
+    expect(reader.read(h.dir, C1)?.rows).toHaveLength(1);
+    expect(copies).toBe(first + 1);
+    reader.close();
+  });
+
+  it('the private folder carries the pid and is made again if it went away', () => {
+    const h = home();
+    h.conversation(C1, SPEC);
+    const reader = new CopyReader(sqlite, tmp());
+    reader.read(h.dir, C1);
+    const folder = reader.folder()!;
+    expect(basename(folder).startsWith(`habblaud-antigravity-${process.pid}-`)).toBe(true);
+    rmSync(folder, { recursive: true });
+    h.addSteps(C1, [{ idx: 1, type: T.reply, at: T0 + 1_000 }]);
+    expect(reader.read(h.dir, C1)?.rows).toHaveLength(2);
+    expect(existsSync(reader.folder()!)).toBe(true);
+    reader.close();
+  });
+
   it('close() without any read does nothing', () => {
     const root = tmp();
     mkdirSync(join(root, 'x'));
     const reader = new CopyReader(sqlite, root);
     reader.close();
     expect(readdirSync(root)).toEqual(['x']);
+  });
+});
+
+describe('leftovers of an earlier run', () => {
+  it('removes the temporary folders of a Habblaud that is gone; keeps running ones, links, files and others', () => {
+    const root = tmp();
+    const target = tmp();
+    const mk = (name: string) => {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, '1.db'), 'x');
+    };
+    mk('habblaud-antigravity-999999-AbC123');
+    mk('habblaud-antigravity-Xy9z00');
+    mk(`habblaud-antigravity-${process.pid}-live01`);
+    mk('habblaud-other');
+    symlinkSync(target, join(root, 'habblaud-antigravity-777-link'));
+    writeFileSync(join(root, 'habblaud-antigravity-888-file'), 'x');
+    writeFileSync(join(target, 'keep'), 'x');
+    const removed = removeStaleCopies(root, (pid) => pid === process.pid);
+    expect(removed.map((p) => basename(p)).sort()).toEqual(['habblaud-antigravity-999999-AbC123', 'habblaud-antigravity-Xy9z00']);
+    expect(readdirSync(root).sort()).toEqual([`habblaud-antigravity-${process.pid}-live01`, 'habblaud-antigravity-777-link', 'habblaud-antigravity-888-file', 'habblaud-other']);
+    expect(readdirSync(target)).toEqual(['keep']);
+    expect(removeStaleCopies(join(root, 'missing'))).toEqual([]);
   });
 });

@@ -116,7 +116,7 @@ export class AntigravityHistory implements HistoryProvider {
       await new Promise<void>((done) => setImmediate(done));
       try {
         const data = this.opts.reader.read(c.dir, c.id);
-        if (data) state = conversationState(data.rows, decodeTrajectory(data.trajectory), key);
+        if (data) state = conversationState(data.rows, decodeTrajectory(data.trajectory), key, data.earlierToolSteps);
       } catch (err) {
         log.warnOnce(`antigravity-history:${errMsg(err)}`, tr('Antigravity history: unreadable conversation ({0}).', [errMsg(err)]));
       }
@@ -126,7 +126,7 @@ export class AntigravityHistory implements HistoryProvider {
     if (state?.title) summary.title = state.title;
     if (state?.startedAt !== undefined) summary.firstAt = state.startedAt;
     if (state?.lastAt !== undefined) summary.lastAt = state.lastAt;
-    // Unreadable now (moving or broken): not cached, so it is tried again on the next listing.
+    // Unreadable now (moving, broken or too large): not cached; the reader copies it again only once its files move.
     if (state) this.cache.set(key, { sig: c.sig, summary });
     return summary;
   }

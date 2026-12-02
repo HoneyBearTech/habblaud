@@ -651,6 +651,7 @@ Antigravity account chip is a hollow hexagon in the account's colour and the cha
   is copied into a private temporary folder, read there and the copy is deleted right away; the folder goes when
   Habblaud stops. Reading needs Node's built-in `node:sqlite` (Node 22.13 or newer); without it Habblaud logs one line
   and shows only the nested runs below. A symbolic link is followed only while it stays inside `conversations/`.
+  A conversation larger than 48 MB is skipped, with one warning in the log.
 - **Status:** working while a step runs or the conversation was written in the last 5 seconds, idle once the last step
   is a finished reply. A conversation idle and unchanged for 30 minutes leaves the office. The first prompt is the
   title; each tool call (a command, a file read or written, a web search) is the activity line.

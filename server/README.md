@@ -442,12 +442,17 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   `conversations/<uuid>.db-wal`, names validated, links resolved: `conversations/` must be a folder strictly inside the
   Antigravity folder (never the folder itself), and each file a regular file inside `conversations/` with the same
   name (`files.ts` `conversationsDir`, `insideConversations`). Never in place: `CopyReader`
-  copies the `.db` (and its `-wal`) into a private temporary folder (`mkdtemp`, 0700), opens the copy with `node:sqlite`,
-  reads `steps` and `trajectory_metadata_blob` and deletes the copy (and its `-wal`/`-shm`) right away; a copy whose
-  files moved while it was taken is taken again (up to 3 times). `stop()` removes the folder. A conversation is re-read
-  only when the size or change time of its `.db` or `-wal` moved. `node:sqlite` is loaded at runtime
-  (`process.getBuiltinModule`): where it is missing (Node 22.12 without a flag) the source logs one line, reads nothing
-  and keeps only the placeholder coworkers below.
+  copies the `.db` (and its `-wal`) into a private temporary folder (`mkdtemp`, 0700, `habblaud-antigravity-<pid>-*`),
+  opens the copy with `node:sqlite`, reads the first prompt, the latest 400 `steps` (the tool steps before them are
+  only counted) and `trajectory_metadata_blob` and deletes the copy (and its `-wal`/`-shm`) right away; a copy whose
+  files moved while it was taken is taken again (up to 3 times). A conversation whose `.db` and `-wal` add up to more
+  than 48 MB is not copied (one warning per conversation; Docker's `/tmp` is a 64 MB tmpfs). `stop()` removes the
+  folder; `start()` removes the folders of a Habblaud that was killed (`removeStaleCopies`: this user's real folders
+  whose pid no longer runs). A conversation is re-read only when the size or change time of its `.db` or `-wal`
+  moved; a failed read (not a database, another schema, files that keep moving, too large) is not tried again until
+  they move. `node:sqlite` is loaded at runtime (`process.getBuiltinModule`), and only when there is an Antigravity
+  folder (no ExperimentalWarning for those without one): where it is missing (Node 22.12 without a flag) the source
+  logs one line, reads nothing and keeps only the placeholder coworkers below.
 - **Steps** (`sources/antigravity/steps.ts`): a small protobuf walker (varint and length-delimited records; an unknown
   wire type or a bad length drops the record, never an error). `step_type` 14 = prompt (text in `step_payload` 19.2:
   the first is the title), 15 = model reply, 132 = tool call (`metadata` 4: name and JSON arguments; `run_command`,

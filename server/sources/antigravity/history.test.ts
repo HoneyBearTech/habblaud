@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { antigravityHome, conversationId, sqlite, T } from '../../test/antigravity-fixtures';
+import { antigravityHome, conversationId, HAS_SQLITE, sqlite, T } from '../../test/antigravity-fixtures';
 import { tempDir } from '../../test/fixtures';
 import { CopyReader } from './files';
 import { AntigravityHistory } from './history';
@@ -32,7 +32,7 @@ function setup(open: Record<string, string> = {}) {
   return { h, history, now, reader };
 }
 
-describe('Antigravity history', () => {
+describe.skipIf(!HAS_SQLITE)('Antigravity history', () => {
   it('lists the conversations of the last 7 days with title, folder and times, newest first', async () => {
     const ctx = setup({ [C2]: `antigravity-cli:${C2}` });
     const t = ctx.now;
