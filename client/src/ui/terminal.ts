@@ -379,6 +379,7 @@ export function terminalFooter(agent: AgentInfo | undefined, agents: readonly Ag
       // Without the request in Habblaud (the hook already handed it back to the session, the session opened without the
       // plugin or there was no page open when it arrived): the buttons don't come, so it says where to answer.
       if (agent.provider === 'copilot') return { kind: 'waiting', text: tr('{0} · answer in Copilot: approvals from the office are not available for Copilot', [text]), since: agent.statusSince };
+      if (agent.provider === 'antigravity') return { kind: 'waiting', text: tr('{0} · answer in Antigravity: approvals from the office are not available for Antigravity', [text]), since: agent.statusSince };
       const hint =
         agent.provider === 'codex'
           ? tr("{0} · answer in Codex: this request didn't reach Habblaud or timed out", [text])

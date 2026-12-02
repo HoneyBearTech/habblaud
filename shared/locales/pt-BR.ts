@@ -3333,6 +3333,7 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "Antigravity run": "Execução do Antigravity",
   "node:sqlite is not available (Node 22.13 or newer needed)": "node:sqlite não está disponível (precisa do Node 22.13 ou mais novo)",
   "Antigravity: read cycle failed: {0}": "Antigravity: o ciclo de leitura falhou: {0}",
+  "{0} · answer in Antigravity: approvals from the office are not available for Antigravity": "{0} · responda no Antigravity: aprovações pelo escritório não estão disponíveis para o Antigravity",
   "Antigravity: conversation {0} is larger than {1} MB; not read.": "Antigravity: a conversa {0} tem mais de {1} MB; não foi lida.",
   "conversations/ leads outside the Antigravity folder": "conversations/ leva para fora da pasta do Antigravity",
   "conversations/ not found": "conversations/ não encontrada",
