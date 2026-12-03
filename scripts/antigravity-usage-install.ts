@@ -138,12 +138,47 @@ export function jobArgs(job: Job): string[] {
   return [job.node, job.helper, '--agy', job.agy];
 }
 
+/** A line break, carriage return, NUL or any other control character: a job file can't hold it safely. */
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
+
+/** The first value with a control character, as [what it is, value]; undefined when all are fine. */
+export function firstUnsafe(values: [string, string | undefined][]): [string, string] | undefined {
+  for (const [what, v] of values) if (v !== undefined && CONTROL_CHAR.test(v)) return [what, v];
+  return undefined;
+}
+
+/** Every value the job file is made of: the paths and the environment (names for the message). */
+export function jobValues(job: Job): [string, string | undefined][] {
+  return [
+    ['HOME', job.home],
+    ['HABBLAUD_USAGE_DIR', job.usageDir],
+    ['--agy', job.agy],
+    ['--node', job.node],
+    [tr('the Habblaud folder'), job.helper],
+    [tr('the log file'), job.logFile],
+  ];
+}
+
+/** Why the job can't be written (a control character in one of its values), or undefined. */
+export function unsafeJob(values: [string, string | undefined][]): string | undefined {
+  const bad = firstUnsafe(values);
+  return bad
+    ? tr("✗ {0} has a line break or another control character ({1}): a background job can't use it. Nothing was changed.", [bad[0], JSON.stringify(bad[1])])
+    : undefined;
+}
+
+function assertSafe(job: Job): void {
+  const why = unsafeJob(jobValues(job));
+  if (why) throw new FatalError(why);
+}
+
 function xml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /** launchd agent: every 5 minutes and at login; no KeepAlive (each run ends on its own). */
 export function plistFor(job: Job): string {
+  assertSafe(job);
   const env = jobEnv(job)
     .map(([k, v]) => `<key>${k}</key><string>${xml(v)}</string>`)
     .join('');
@@ -178,9 +213,23 @@ export function systemdEnv(k: string, v: string): string {
   return `"${`${k}=${v}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
 }
 
+/**
+ * The path of `StandardOutput=append:` / `StandardError=append:`. systemd takes everything after `append:` to the end
+ * of the line as the path, with no unquoting (systemd.exec(5); config_parse_exec_output in load-fragment.c): quotes
+ * would become part of it. So it goes raw, spaces included, with only `%` doubled (specifiers are expanded there).
+ * What can't be written that way is refused: not absolute, blank at either end, or a backslash at the end (it would
+ * join the next line).
+ */
+export function systemdLogPath(p: string): string {
+  if (!p.startsWith('/') || p !== p.trim() || p.endsWith('\\') || CONTROL_CHAR.test(p))
+    throw new FatalError(tr("✗ the log file {0} can't be written in a systemd unit. Nothing was changed.", [JSON.stringify(p)]));
+  return p.replace(/%/g, '%%');
+}
+
 /** systemd user service: one run each time the timer starts it. */
 export function systemdService(job: Job): string {
-  const log = job.logFile.replace(/%/g, '%%');
+  assertSafe(job);
+  const log = systemdLogPath(job.logFile);
   return `[Unit]
 Description=${tr('Habblaud: fetches the Antigravity usage limits')}
 
@@ -372,6 +421,17 @@ function install(opts: RunOptions, ctx: RunContext): number {
     out(unsupported(platform));
     return 1;
   }
+  const given = unsafeJob([
+    ['HOME', home],
+    ['HABBLAUD_USAGE_DIR', env.HABBLAUD_USAGE_DIR],
+    ['--agy', opts.agy],
+    ['--node', opts.node],
+    [tr('the Habblaud folder'), ctx.helperPath],
+  ]);
+  if (given) {
+    out(given);
+    return 1;
+  }
   const agy = findAgy(opts.agy, env, home, isExec);
   if (!agy) {
     out(opts.agy ? tr("✗ {0} isn't an executable file; nothing was changed.", [opts.agy]) : tr('✗ agy not found in PATH nor in ~/.local/bin; nothing was changed. Point to it with --agy <path>.'));
@@ -384,7 +444,20 @@ function install(opts: RunOptions, ctx: RunContext): number {
   }
   const usageDir = env.HABBLAUD_USAGE_DIR?.trim() ? usageDirOf(env, home) : undefined;
   const job: Job = { node, helper: ctx.helperPath, agy, home, logFile: logFileOf(home), ...(usageDir ? { usageDir } : {}) };
-  const planned = jobFiles(platform, home, job)!;
+  // Also the agy found in PATH and the node of this command.
+  const unsafe = unsafeJob(jobValues(job));
+  if (unsafe) {
+    out(unsafe);
+    return 1;
+  }
+  let planned: { path: string; content: string }[];
+  try {
+    planned = jobFiles(platform, home, job)!;
+  } catch (err) {
+    if (!(err instanceof FatalError)) throw err;
+    out(err.message);
+    return 1;
+  }
   const commands = jobCommands(platform, home, ctx.uid, 'start');
   if (opts.dryRun) {
     for (const f of planned) {

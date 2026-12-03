@@ -20,8 +20,11 @@ import {
   run,
   savedUsageDir,
   systemdArg,
+  systemdLogPath,
   systemdService,
   systemdTimer,
+  unsafeJob,
+  jobValues,
   type ExecResult,
   type Job,
   type RunContext,
@@ -329,6 +332,33 @@ describe('antigravity-usage-install: job files', () => {
     expect(systemdArg('/a "b"/50%/$HOME\\x')).toBe('"/a \\"b\\"/50%%/$$HOME\\\\x"');
   });
 
+  it('Linux: the log path goes raw after append: (spaces kept, % doubled); paths systemd cannot take are refused', () => {
+    const unit = systemdService({ ...JOB, home: '/home/my user', logFile: '/home/my user/.habblaud/logs/antigravity-usage.log' });
+    expect(unit).toContain('\nStandardOutput=append:/home/my user/.habblaud/logs/antigravity-usage.log\n');
+    expect(unit).toContain('\nStandardError=append:/home/my user/.habblaud/logs/antigravity-usage.log\n');
+    expect(systemdLogPath('/home/50%/a.log')).toBe('/home/50%%/a.log');
+    for (const bad of ['relative/a.log', ' /home/a.log', '/home/a.log ', '/home/a\\', '/home/a\n.log']) expect(() => systemdLogPath(bad), JSON.stringify(bad)).toThrow(/can't be written in a systemd unit/);
+  });
+
+  it('a line break, carriage return, NUL or other control character in any job value is refused, for both job files', () => {
+    expect(unsafeJob(jobValues(JOB))).toBeUndefined();
+    const cases: Partial<Job>[] = [
+      { home: '/Users/some\none' },
+      { usageDir: '/data/us\rage' },
+      { agy: '/x/agy\u0000' },
+      { node: '/opt/node\u0007' },
+      { helper: '/repo\n<key>Evil</key>/scripts/antigravity-usage.mjs' },
+      { logFile: '/Users/someone/log\u007f' },
+    ];
+    for (const c of cases) {
+      const job = { ...JOB, ...c };
+      expect(unsafeJob(jobValues(job)), JSON.stringify(c)).toMatch(/has a line break or another control character .*Nothing was changed\./);
+      expect(() => plistFor(job)).toThrow(/control character/);
+      expect(() => systemdService(job)).toThrow(/control character/);
+    }
+    expect(unsafeJob([['HOME', '/h'], ['HABBLAUD_USAGE_DIR', undefined]])).toBeUndefined();
+  });
+
   it('the job file keeps the usage folder: read back from the plist and from the service', () => {
     const dir = '/data/R&D "usage" 50%\\x';
     expect(savedUsageDir(plistFor({ ...JOB, usageDir: dir }))).toBe(dir);
@@ -472,6 +502,34 @@ describe.skipIf(process.platform === 'win32')('antigravity-usage-install: run (f
     writeFileSync(log, 'earlier line\n');
     expect(run(opts('install'), ctx('darwin'))).toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('earlier line\n');
+  });
+
+  it('a control character in HOME, HABBLAUD_USAGE_DIR, --agy, --node, the repo path or the agy found: refused, nothing changes', () => {
+    const agy = join(home, '.local', 'bin', 'agy');
+    const bad: Array<[RunOptions, Partial<RunContext>]> = [
+      [opts('install'), { home: `${home}\nx` }],
+      [opts('install'), { env: { PATH: '/usr/bin', HABBLAUD_USAGE_DIR: `${tmp.dir}/us\rage` } }],
+      [{ ...opts('install'), agy: `${agy}\n` }, {}],
+      [{ ...opts('install'), node: `${process.execPath}\u0000` }, {}],
+      [opts('install'), { helperPath: '/repo\n/scripts/antigravity-usage.mjs' }],
+      [opts('install', true), { helperPath: '/repo\t/scripts/antigravity-usage.mjs' }],
+    ];
+    for (const platform of ['darwin', 'linux'] as const) {
+      for (const [o, over] of bad) {
+        lines = [];
+        expect(run(o, { ...ctx(platform), ...over }), JSON.stringify(over)).toBe(1);
+        expect(lines.join('\n')).toMatch(/has a line break or another control character .*Nothing was changed\./);
+      }
+      // An agy found in a PATH folder whose name has a line break.
+      const odd = join(tmp.dir, 'odd\nbin');
+      mkdirSync(odd, { recursive: true });
+      writeFileSync(join(odd, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      lines = [];
+      expect(run(opts('install'), ctx(platform, { PATH: odd }))).toBe(1);
+      expect(lines.join('\n')).toMatch(/--agy has a line break/);
+    }
+    expect(calls).toEqual([]);
+    expect(readdirSync(home)).toEqual(['.local']);
   });
 
   it('status and uninstall use the usage folder saved in the job, not the one of the current shell', () => {

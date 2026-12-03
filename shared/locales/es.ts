@@ -3395,4 +3395,8 @@ export const ES: Readonly<Record<string, string>> = {
   "[antigravity-usage] Error: {0}": "[antigravity-usage] Error: {0}",
   "[antigravity-usage] Unexpected error: {0}": "[antigravity-usage] Error inesperado: {0}",
   "No current numbers: every limit has reset since the last reading. Is the usage helper still running? Check with npm run antigravity-usage:status.": "Sin números actuales: todos los límites se renovaron desde la última lectura. ¿El ayudante de uso sigue funcionando? Compruébalo con npm run antigravity-usage:status.",
+  "the Habblaud folder": "la carpeta de Habblaud",
+  "the log file": "el archivo de registro",
+  "✗ {0} has a line break or another control character ({1}): a background job can't use it. Nothing was changed.": "✗ {0} tiene un salto de línea u otro carácter de control ({1}): una tarea en segundo plano no puede usarlo. No se cambió nada.",
+  "✗ the log file {0} can't be written in a systemd unit. Nothing was changed.": "✗ el archivo de registro {0} no se puede escribir en una unidad de systemd. No se cambió nada.",
 };
