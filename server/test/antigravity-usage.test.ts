@@ -318,6 +318,9 @@ describe('antigravity-usage-install: job files', () => {
     expect(unit).not.toContain('Restart=');
     const timer = systemdTimer();
     expect(timer).toContain('OnUnitActiveSec=5min');
+    // The first run counts from when the timer starts, not from boot.
+    expect(timer).toContain('OnActiveSec=1min');
+    expect(timer).not.toContain('OnBootSec');
     expect(timer).toContain('Unit=habblaud-antigravity-usage.service');
     expect(timer).toContain('WantedBy=timers.target');
     expect(systemdArg('/a "b"/50%/$HOME\\x')).toBe('"/a \\"b\\"/50%%/$$HOME\\\\x"');

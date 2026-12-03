@@ -195,13 +195,13 @@ StandardError=append:${log}
 `;
 }
 
-/** systemd user timer: starts the service a minute after boot and then every 5 minutes. */
+/** systemd user timer: starts the service a minute after the timer starts (not after boot) and then every 5 minutes. */
 export function systemdTimer(): string {
   return `[Unit]
 Description=${tr('Habblaud: fetches the Antigravity usage limits every 5 minutes')}
 
 [Timer]
-OnBootSec=1min
+OnActiveSec=1min
 OnUnitActiveSec=${INTERVAL_S / 60}min
 Unit=${UNIT_NAME}.service
 
