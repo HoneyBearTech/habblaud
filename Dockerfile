@@ -27,7 +27,8 @@ RUN npm run build
 # ---------------------------------------------------------------------------------------------
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS runtime
 
-# HABBLAUD_USAGE_DIR: where docker-up mounts (read-only) the usage captured by the statusline tap.
+# HABBLAUD_USAGE_DIR: where docker-up mounts (read-only) the usage captured by the statusline tap and the Antigravity
+# usage helper (antigravity-usage.json, written on the host by npm run antigravity-usage:install).
 ENV NODE_ENV=production \
     HABBLAUD_HOST=0.0.0.0 \
     HABBLAUD_PORT=4747 \
