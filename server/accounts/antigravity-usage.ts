@@ -8,7 +8,7 @@
 //     {"id": "main-5h", "window": "5h", "remaining_fraction": 0.88, "reset_time": "2026-12-02T22:48:28.000Z"},
 //     {"id": "main-weekly", "window": "weekly", "remaining_fraction": 0.96, "reset_time": "2026-12-08T14:33:02.000Z"}]}]}
 // Used = 100% minus the fraction left. A limit not used yet comes with a reset time in 1970: it becomes 0% with no
-// reset time (not "just renewed").
+// reset time (not "just renewed"). A limit with no usable reset time but some use keeps its percent, with no reset time.
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccountUsage, UsageGroup, UsageWindow } from '../../shared/types';
@@ -27,9 +27,11 @@ const UNUSED_BEFORE = Date.UTC(2001, 0, 1);
 function windowOf(raw: Record<string, unknown>): UsageWindow | undefined {
   const left = raw.remaining_fraction;
   if (typeof left !== 'number' || !Number.isFinite(left)) return undefined;
+  const utilization = Math.min(100, Math.max(0, (1 - left) * 100));
   const resetsAt = toEpochMs(raw.reset_time);
-  if (resetsAt === undefined || resetsAt < UNUSED_BEFORE) return { utilization: 0 };
-  return { utilization: Math.min(100, Math.max(0, (1 - left) * 100)), resetsAt };
+  // No usable reset time: the percent still comes from the fraction left (an unused limit, fraction 1, is 0%).
+  if (resetsAt === undefined || resetsAt < UNUSED_BEFORE) return { utilization };
+  return { utilization, resetsAt };
 }
 
 /**

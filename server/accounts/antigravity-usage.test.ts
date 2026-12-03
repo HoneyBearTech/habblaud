@@ -62,6 +62,26 @@ describe('antigravity-usage.json', () => {
     expect(u.groups![1]).toEqual({ name: 'Other Models', fiveHour: { utilization: 0 }, sevenDay: { utilization: 0 } });
   });
 
+  it('no usable reset time but some use: the percent comes from the fraction left, with no reset time', () => {
+    const u = parseAntigravityUsage(
+      file({
+        groups: [
+          {
+            name: 'Main Models',
+            limits: [
+              { id: 'main-5h', window: '5h', remaining_fraction: 0.75, reset_time: UNUSED },
+              { id: 'main-weekly', window: 'weekly', remaining_fraction: 0.4, reset_time: 'soon' },
+            ],
+          },
+        ],
+      }),
+      NOW,
+    )!;
+    expect(u.groups![0].fiveHour).toEqual({ utilization: 25 });
+    expect(u.groups![0].sevenDay!.utilization).toBeCloseTo(60, 5);
+    expect(u.groups![0].sevenDay!.resetsAt).toBeUndefined();
+  });
+
   it('fetchedAt in the future is capped at now; no fetchedAt falls back to the file date', () => {
     expect(parseAntigravityUsage(file({ fetchedAt: NOW + 3_600_000 }), NOW)!.fetchedAt).toBe(NOW);
     expect(parseAntigravityUsage(file({ fetchedAt: undefined }), NOW, NOW - 5_000)!.fetchedAt).toBe(NOW - 5_000);
