@@ -192,6 +192,15 @@ function hasWindows(a: Pick<AccountInfo, 'usage'>): boolean {
   return !!a.usage && !!(a.usage.fiveHour || a.usage.sevenDay || a.usage.groups?.some((g) => g.fiveHour || g.sevenDay));
 }
 
+/**
+ * An Antigravity reading from the helper (model groups) in which every window has reset since it was taken: there are
+ * numbers, just no current ones. Shown as outdated with its age, never as "no data / turn on the helper".
+ */
+export function antigravityRolledOver(a: Pick<AccountInfo, 'usage'>): boolean {
+  const u = a.usage;
+  return u?.source === 'antigravity' && !!u.groups?.length && !hasWindows(a);
+}
+
 /** A window of an Antigravity model group, with the group's name. */
 export interface GroupWindow {
   group: string;
@@ -231,6 +240,8 @@ export function cardState(a: Pick<AccountInfo, 'usage' | 'usageStatus'>): CardSt
   if (a.usage?.noQuota) return 'noquota';
   // Copilot: its AI credits are the numbers (no windows).
   if (copilotCredits(a)) return a.usageStatus === 'stale' ? 'stale' : 'ok';
+  // An Antigravity reading whose every window has reset: outdated numbers (with their age), not "no data".
+  if (antigravityRolledOver(a)) return 'stale';
   // A reading with none of the windows (e.g. /usage cache with no numbers) counts as "no data".
   if (!hasWindows(a)) return 'empty';
   return a.usageStatus === 'ok' ? 'ok' : 'stale';
@@ -303,6 +314,7 @@ export function antigravityUsageNote(a: Pick<AccountInfo, 'provider' | 'usage' |
   if (!isAntigravity(a)) return '';
   const state = cardState(a);
   if (state === 'empty') return tr('No usage numbers yet: turn on the usage helper on the computer where you use Antigravity (“How to enable”).');
+  if (antigravityRolledOver(a)) return tr('No current numbers: every limit has reset since the last reading. Is the usage helper still running? Check with npm run antigravity-usage:status.');
   if (state === 'stale') return tr('Old numbers: is the usage helper still running? Check with npm run antigravity-usage:status.');
   return tr('Each bar shows the model group closest to that limit. A helper on this computer fetches the numbers every 5 minutes.');
 }
@@ -482,10 +494,13 @@ export class UsageCards {
     setVariant(card, 'is-', state);
     // Antigravity: each bar shows the model group closest to that limit.
     const groupBars = agy ? antigravityBars(usage) : {};
-    const five = usage ? usageWindowView(agy ? groupBars.five?.win : usage.fiveHour, usage.fetchedAt, now, FIVE_HOURS_MS) : null;
-    const week = usage ? usageWindowView(agy ? groupBars.week?.win : usage.sevenDay, usage.fetchedAt, now, WEEK_MS) : null;
+    // Antigravity with every window reset: both bars show "renewed" (a window that reset at the reading's own time).
+    const rolledOver = agy && antigravityRolledOver(a);
+    const renewed = usage && rolledOver ? { utilization: 0, resetsAt: usage.fetchedAt } : undefined;
+    const five = usage ? usageWindowView(agy ? (groupBars.five?.win ?? renewed) : usage.fiveHour, usage.fetchedAt, now, FIVE_HOURS_MS) : null;
+    const week = usage ? usageWindowView(agy ? (groupBars.week?.win ?? renewed) : usage.sevenDay, usage.fetchedAt, now, WEEK_MS) : null;
     const bar = copilot ? creditsBar(copilotCredits(a) ?? { month: 0, today: 0, resetsAt: 0 }) : undefined;
-    const showMeters = hasWindows(a) || !!bar;
+    const showMeters = hasWindows(a) || !!bar || rolledOver;
     setHidden(r.meters, !showMeters);
     setHidden(r.five.el, !!bar);
     setHidden(r.week.el, !!bar);

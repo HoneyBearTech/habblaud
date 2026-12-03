@@ -3394,4 +3394,5 @@ export const ES: Readonly<Record<string, string>> = {
   "no numbers yet": "aún sin números",
   "[antigravity-usage] Error: {0}": "[antigravity-usage] Error: {0}",
   "[antigravity-usage] Unexpected error: {0}": "[antigravity-usage] Error inesperado: {0}",
+  "No current numbers: every limit has reset since the last reading. Is the usage helper still running? Check with npm run antigravity-usage:status.": "Sin números actuales: todos los límites se renovaron desde la última lectura. ¿El ayudante de uso sigue funcionando? Compruébalo con npm run antigravity-usage:status.",
 };

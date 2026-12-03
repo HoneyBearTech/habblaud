@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountInfo, CreditUsage, UsageGroup } from '../../../shared/types';
-import { antigravityBars, antigravityUsageNote, cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, groupTag, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
+import { antigravityBars, antigravityRolledOver, antigravityUsageNote, cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, groupTag, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
 
 const MIN = 60_000;
 type Acc = Pick<AccountInfo, 'usage' | 'usageStatus' | 'provider' | 'email' | 'plan' | 'configDir'>;
@@ -144,8 +144,23 @@ describe('usage card of an Antigravity account', () => {
   it('one group unused (0%, no reset time) and the other with no window left after its reset', () => {
     const g = [{ name: 'Main Models', sevenDay: { utilization: 4.2, resetsAt: 100 * H } }, groups[1]];
     expect(antigravityBars({ groups: g })).toEqual({ five: { group: 'Other Models', win: { utilization: 0 } }, week: { group: 'Main Models', win: g[0].sevenDay } });
-    expect(cardState(withData('ok', [{ name: 'Main Models' }]))).toBe('empty');
     expect(antigravityBars(undefined)).toEqual({});
+  });
+
+  it('every window reset since the reading: outdated with its age, never "no data" nor "How to enable"', () => {
+    for (const status of ['ok', 'stale'] as const) {
+      const a = withData(status, [{ name: 'Main Models' }, { name: 'Other Models' }]);
+      expect(antigravityRolledOver(a)).toBe(true);
+      expect(cardState(a)).toBe('stale');
+      expect(showsUsageAge(a)).toBe(true);
+      expect(antigravityUsageNote(a)).toMatch(/^No current numbers: every limit has reset/);
+      expect(antigravityUsageNote(a)).not.toMatch(/turn on the usage helper/);
+    }
+    // No reading at all, or a reading from another source with no windows, stays "no data".
+    expect(antigravityRolledOver(agy())).toBe(false);
+    expect(antigravityRolledOver(withData('ok'))).toBe(false);
+    expect(antigravityRolledOver({ usage: { source: 'antigravity', fetchedAt: 0, groups: [] } })).toBe(false);
+    expect(cardState(agy({ usage: { source: 'antigravity', fetchedAt: 0, groups: [] } }))).toBe('empty');
   });
 
   it('outdated numbers: grayed out with their age, and the note says how to check the helper', () => {
