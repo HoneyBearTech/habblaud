@@ -674,13 +674,46 @@ Antigravity account chip is a hollow hexagon in the account's colour and the cha
   session as soon as the session's commands are read again.
 - **History:** the conversations of the last 7 days are listed with title, folder and time; opening one shows that
   summary only, without playback.
+- **Usage bars (optional):** the 5-hour and weekly limits come from a small helper you turn on yourself; see
+  [Antigravity usage](#antigravity-usage) below. Without it, the card says there is no usage data yet.
 - **Not supported:** tokens and cost (the files carry numbers that look like usage, but what they count could not be
-  confirmed), the 5-hour and weekly usage bar (the files have no usage-limit data), the terminal view, history playback
-  and deliveries (there is no text transcript), messages and approvals from the office, and nesting runs started from
-  Codex or Copilot sessions. Antigravity agents and coworkers are not sent to [Habblaud World](#habblaud-world).
+  confirmed), the terminal view, history playback and deliveries (there is no text transcript), messages and approvals
+  from the office, and nesting runs started from Codex or Copilot sessions. Antigravity agents and coworkers are not sent to [Habblaud World](#habblaud-world).
 - `HABBLAUD_ANTIGRAVITY_DIRS` (comma-separated, one folder per account) replaces the detection and
   `HABBLAUD_ANTIGRAVITY=0` turns Antigravity off. In Docker, `npm run docker:up` mounts only `conversations/` of each
   folder, read-only.
+
+#### Antigravity usage
+
+Antigravity (`agy` 1.5.22 or newer) has model groups, each with a 5-hour and a weekly limit. The Antigravity card keeps
+the same two bars as the other cards (**5h** and **Week**): each shows the group closest to that limit, with a short
+group tag and its reset time. Hovering the card shows every group with its own two bars and how old the numbers are.
+Numbers older than 30 minutes are grayed out as outdated; a limit not used yet shows 0% with no reset time.
+
+Habblaud itself never runs `agy`, never signs in and makes no network call for this. A small helper
+(`scripts/antigravity-usage.mjs`, plain Node) runs `agy usage --json` every 5 minutes as you, and keeps **only** each
+model group's name and, per limit, its window, the fraction left and the reset time, in
+`~/.habblaud/usage/antigravity-usage.json` (or `HABBLAUD_USAGE_DIR`), readable only by you. It never prints or keeps
+what `agy` writes to its error stream; when something fails (not signed in, no network, unexpected output) it writes
+nothing and the last numbers turn outdated. Its one-line log is `~/.habblaud/logs/antigravity-usage.log`.
+
+Turn it on or off in the Habblaud folder, on the computer where you are signed in to Antigravity, as that same user:
+
+| Command | What it does |
+| --- | --- |
+| `npm run antigravity-usage:install` | Adds a background job that runs the helper every 5 minutes, then runs it once and says whether it worked or that `agy` needs signing in. `-- --dry-run` shows the job without writing anything; `-- --agy <path>` picks the `agy` (default: the one in `PATH`, else `~/.local/bin/agy`). |
+| `npm run antigravity-usage:status` | Whether the job is on and how old the last numbers are. |
+| `npm run antigravity-usage:uninstall` | Stops and removes the job and `antigravity-usage.json`. |
+
+- **Mac:** a launchd job, `~/Library/LaunchAgents/com.habblaud.antigravity-usage.plist`, every 5 minutes and at login.
+- **Linux, including a machine that runs Habblaud in Docker:** a systemd user service and timer in
+  `~/.config/systemd/user/` (`habblaud-antigravity-usage.service` and `.timer`). Run the commands on the machine itself
+  (the host), as the user that runs Habblaud, never inside the container: the helper writes to the usage folder that
+  `npm run docker:up` already mounts read-only at `/usage`, so nothing else changes. The timer stops when you log out
+  unless lingering is on: `loginctl enable-linger $USER`.
+- Other systems: no background job; run `node scripts/antigravity-usage.mjs` every few minutes some other way.
+- With more than one Antigravity folder, only the one in `~/.gemini/antigravity-cli` gets the bars (the limits belong
+  to the signed-in user, not to a folder).
 
 ### GitHub in the office
 
@@ -731,6 +764,8 @@ Want to see the office full without having any sessions open?
 
 ## Accounts and usage (5-hour and weekly)
 
+> **Antigravity** usage comes from an optional helper on your computer; see [Antigravity usage](#antigravity-usage).
+>
 > **Codex** accounts come in on their own (each `~/.codex*` folder or `CODEX_HOME` is an account; the letter comes from an
 > `alias x='CODEX_HOME=… codex'`, if there is one) and their usage comes from Codex's files; see [Codex](#codex). The rest
 > of this section is about Claude Code.
@@ -792,7 +827,7 @@ Everything works without configuring anything. If you need to adjust something, 
 | `HABBLAUD_CLAUDE_DIRS` | automatic detection | Account folders, comma-separated (e.g. `/caminho/conta1,/caminho/conta2`). |
 | `HABBLAUD_DATA_DIR` | `~/.habblaud` | Where Habblaud keeps its own data (character and room names, the timelapse timeline and the My day stats). |
 | `HABBLAUD_TIMELINE` | on | `0` turns off timeline recording (the days already recorded stay in the timelapse). In Docker it's always on. |
-| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` | Where the mod (or the statusline tap) writes usage. |
+| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` | Where the mod (or the statusline tap) and the [Antigravity usage helper](#antigravity-usage) write usage. |
 | `HABBLAUD_DEMO` | off | `1` turns on demo mode at startup. |
 | `HABBLAUD_ALLOWED_HOSTS` | — | Extra names accepted in the address (e.g. `meu-mac.local`), besides `localhost` and IPs. |
 | `HABBLAUD_TERMINAL` | on (local access only) | `0` turns off the terminal, answering and sending messages from the office, and the character editor. With the port exposed they're already off, with no way to turn them on. |
@@ -993,7 +1028,7 @@ More server details in [`server/README.md`](server/README.md).
 | --- | --- | --- |
 | `<account>/sessions/` | `/claude/<account>/sessions` (read-only) | Open sessions and their status. |
 | `<account>/projects/` | `/claude/<account>/projects` (read-only) | Transcripts of the sessions and subagents. |
-| `~/.habblaud/usage/` | `/usage` (read-only) | Usage captured by the mod (or by the statusline tap). |
+| `~/.habblaud/usage/` | `/usage` (read-only) | Usage captured by the mod (or by the statusline tap), and `antigravity-usage.json` from the [Antigravity usage helper](#antigravity-usage). |
 | `habblaud-data` volume | `/data` | Habblaud's own data (character names, the timelapse timeline and the My day stats). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (read-only) | Only after `npm run remote:setup`: the server certificate and key of the [phone with login](#phone-with-login-and-https-approving-requests) (never the CA key). |
 
@@ -1028,6 +1063,8 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   So is the [phone with login](#phone-with-login-and-https-approving-requests), which only exists after `npm run remote:setup`.
 - **No credentials:** Habblaud doesn't read passwords or access tokens. From each account's `.claude.json` it only uses the
   email, the organization and the `/usage` cache; live usage comes from the mod (or the statusline tap).
+- **Antigravity usage:** the optional helper (`npm run antigravity-usage:install`) is the only part that runs `agy`, on
+  your computer and as you; Habblaud only reads the small file it writes. See [Antigravity usage](#antigravity-usage).
 - **Masked secrets:** tokens and passwords in known formats (`Bearer`, `-u user:password`, `TOKEN=`, `sk-…`,
   `ghp_…`, `AKIA…` keys, JWTs, passwords in URLs) become `***` before they reach the browser.
 - **Protected against malicious sites:** the server refuses addresses that aren't `localhost`/IP (DNS rebinding) and
@@ -1165,6 +1202,16 @@ Run `npm run mod:install` (or, on Claude Code older than 2.1.287, `npm run usage
 `npm run mod:status` (or `npm run usage:status`). The numbers arrive after the next reply in an open session
 of that account; in a session opened before the install, run `/reload-plugins` or reopen the session. A **—** in place
 of the percentage means the window has reset since the last collection.
+
+</details>
+
+<details>
+<summary><b>The Antigravity card has no usage bars</b></summary>
+
+Turn on the helper with `npm run antigravity-usage:install` on the computer where you are signed in to Antigravity, and
+check it with `npm run antigravity-usage:status`. If it says `agy` needs signing in, run `agy` once and sign in; the job
+keeps trying every 5 minutes. Other failures are in `~/.habblaud/logs/antigravity-usage.log` (one line each). With
+several Antigravity folders, only `~/.gemini/antigravity-cli` gets the bars.
 
 </details>
 

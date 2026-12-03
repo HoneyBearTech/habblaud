@@ -12,6 +12,14 @@ versioning](https://semver.org/): a fix bumps the last number (0.2.**1**), a new
 
 ### Added
 
+- **Antigravity usage bars.** The Antigravity card can show the 5-hour and weekly limits, like the other cards: each bar
+  shows the model group closest to that limit, with a short group tag and its reset time, and hovering the card shows
+  every group. It is opt-in: `npm run antigravity-usage:install` adds a background job on the host (launchd on a Mac,
+  a systemd user timer on Linux, also when Habblaud runs in Docker) that runs `agy usage --json` (1.5.22 or newer)
+  every 5 minutes and keeps only the group names, limits and reset times in `~/.habblaud/usage/antigravity-usage.json`;
+  `antigravity-usage:status` and `antigravity-usage:uninstall` check and remove it. Habblaud itself still never runs
+  `agy` or goes online for this. Numbers older than 30 minutes are grayed out as outdated, and the server's startup
+  summary and `npm run docker:up` say whether the Antigravity usage is up to date.
 - **Antigravity CLI conversations in the office.** Each recent Antigravity CLI (`agy`) conversation gets a character in
   its project room, with the first prompt as title and each tool call (command, file, web search) as its activity; it is
   idle after the final reply and leaves after 30 minutes without changes. The characters carry an ANTIGRAVITY tag and
@@ -20,7 +28,7 @@ versioning](https://semver.org/): a fix bumps the last number (0.2.**1**), a new
   is deleted right after reading (a conversation over 48 MB is skipped, with one warning); `HABBLAUD_ANTIGRAVITY=0`
   turns it off. It needs Node 22.13 or newer (`node:sqlite`); on older Node only the nested runs below show. In Docker
   only `conversations/` is mounted, read-only. The history lists past conversations (title, folder, time) without
-  playback. Not supported: tokens and cost, usage bars, the terminal view, deliveries, messages and approvals from the
+  playback. Not supported: tokens and cost, the terminal view, deliveries, messages and approvals from the
   office; the deliveries list says so when Antigravity agents are in the office. Antigravity agents are not sent to
   Habblaud World.
 - **Antigravity runs as coworkers.** An `agy` run started from a shell command of a session of the main tool (or one of

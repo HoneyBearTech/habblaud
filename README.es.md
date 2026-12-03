@@ -711,14 +711,52 @@ etiqueta **ANTIGRAVITY**.
   sesión.
 - **Historial:** las conversaciones de los últimos 7 días aparecen con título, carpeta y hora; abrir una muestra solo
   ese resumen, sin reproducción.
+- **Barras de uso (opcional):** los límites de 5 horas y semanal vienen de un pequeño ayudante que activas tú mismo;
+  consulta [Uso de Antigravity](#uso-de-antigravity) más abajo. Sin él, la tarjeta dice que aún no hay datos de uso.
 - **No soportado:** tokens y costo (los archivos tienen números que parecen uso, pero no se pudo confirmar qué cuentan),
-  la barra de uso de 5 horas y semanal (los archivos no tienen datos de límite de uso), la vista de terminal, la
-  reproducción del historial y las entregas (no hay transcripción en texto), mensajes y aprobaciones desde la oficina, y
-  anidar ejecuciones iniciadas desde sesiones de Codex o Copilot. Los agentes y compañeros de Antigravity no se envían a
+  la vista de terminal, la reproducción del historial y las entregas (no hay transcripción en texto), mensajes y
+  aprobaciones desde la oficina, y anidar ejecuciones iniciadas desde sesiones de Codex o Copilot. Los agentes y compañeros de Antigravity no se envían a
   [Habblaud World](#habblaud-world).
 - `HABBLAUD_ANTIGRAVITY_DIRS` (separado por comas, una carpeta por cuenta) reemplaza la detección y
   `HABBLAUD_ANTIGRAVITY=0` apaga Antigravity. En Docker, `npm run docker:up` monta solo `conversations/` de cada
   carpeta, de solo lectura.
+
+#### Uso de Antigravity
+
+Antigravity (`agy` 1.5.22 o más reciente) tiene grupos de modelos, cada uno con un límite de 5 horas y uno semanal. La
+tarjeta de Antigravity tiene las mismas dos barras que las demás (**5h** y **Semana**): cada una muestra el grupo más
+cerca de ese límite, con una etiqueta corta del grupo y la hora de renovación. Al pasar el ratón por la tarjeta se ven
+todos los grupos, cada uno con sus dos barras, y la antigüedad de los números. Los números de hace más de 30 minutos se
+ven en gris, como desactualizados; un límite aún sin usar muestra 0% sin hora de renovación.
+
+Habblaud nunca ejecuta `agy`, nunca inicia sesión y no hace llamadas de red para esto. Un pequeño ayudante
+(`scripts/antigravity-usage.mjs`, Node puro) ejecuta `agy usage --json` cada 5 minutos con tu usuario y guarda **solo**
+el nombre de cada grupo de modelos y, por límite, la ventana, la fracción restante y la hora de renovación, en
+`~/.habblaud/usage/antigravity-usage.json` (o `HABBLAUD_USAGE_DIR`), legible solo por ti. Nunca muestra ni guarda lo
+que `agy` escribe en la salida de error; cuando algo falla (sin sesión, sin red, salida inesperada) no escribe nada y
+los últimos números quedan desactualizados. Su registro, de una línea por fallo, es
+`~/.habblaud/logs/antigravity-usage.log`.
+
+Actívalo o desactívalo en la carpeta de Habblaud, en el ordenador donde iniciaste sesión en Antigravity, con ese mismo
+usuario:
+
+| Comando | Qué hace |
+| --- | --- |
+| `npm run antigravity-usage:install` | Añade una tarea en segundo plano que ejecuta el ayudante cada 5 minutos, lo ejecuta una vez enseguida y dice si funcionó o si `agy` necesita iniciar sesión. `-- --dry-run` muestra la tarea sin escribir nada; `-- --agy <ruta>` elige el `agy` (por defecto: el del `PATH`, si no `~/.local/bin/agy`). |
+| `npm run antigravity-usage:status` | Si la tarea está activa y la antigüedad de los últimos números. |
+| `npm run antigravity-usage:uninstall` | Detiene y quita la tarea y `antigravity-usage.json`. |
+
+- **Mac:** una tarea de launchd, `~/Library/LaunchAgents/com.habblaud.antigravity-usage.plist`, cada 5 minutos y al
+  iniciar sesión.
+- **Linux, también una máquina que ejecuta Habblaud en Docker:** un servicio y un temporizador de usuario de systemd en
+  `~/.config/systemd/user/` (`habblaud-antigravity-usage.service` y `.timer`). Ejecuta los comandos en la propia
+  máquina (el host), con el usuario que ejecuta Habblaud, nunca dentro del contenedor: el ayudante escribe en la carpeta
+  de uso que `npm run docker:up` ya monta en `/usage`, de solo lectura, así que nada más cambia. El temporizador se
+  detiene al cerrar la sesión salvo que el lingering esté activo: `loginctl enable-linger $USER`.
+- Otros sistemas: sin tarea en segundo plano; ejecuta `node scripts/antigravity-usage.mjs` cada pocos minutos de otra
+  forma.
+- Con más de una carpeta de Antigravity, solo la de `~/.gemini/antigravity-cli` recibe las barras (los límites son del
+  usuario con la sesión iniciada, no de una carpeta).
 
 ### GitHub en la oficina
 
@@ -770,6 +808,8 @@ agentes de la demo nunca entran en las estadísticas de verdad.
 
 ## Cuentas y uso (5 horas y semanal)
 
+> El uso de **Antigravity** viene de un ayudante opcional en tu ordenador; consulta [Uso de Antigravity](#uso-de-antigravity).
+>
 > Las cuentas de **Codex** entran solas (cada carpeta `~/.codex*` o `CODEX_HOME` es una cuenta; la letra sale de un
 > `alias x='CODEX_HOME=… codex'`, si existe) y su uso viene de los archivos de Codex; consulta [Codex](#codex). El resto
 > de esta sección trata de Claude Code.
@@ -832,7 +872,7 @@ Todo funciona sin configurar nada. Si necesitas ajustar algo, usa variables de e
 | `HABBLAUD_CLAUDE_DIRS` | detección automática | Carpetas de las cuentas, separadas por comas (p. ej., `/caminho/conta1,/caminho/conta2`). |
 | `HABBLAUD_DATA_DIR` | `~/.habblaud` | Dónde guarda Habblaud sus propios datos (nombres de los personajes y de las salas, línea de tiempo del timelapse y estadísticas de Mi día). |
 | `HABBLAUD_TIMELINE` | activada | `0` desactiva la grabación de la línea de tiempo (los días ya grabados siguen en el timelapse). En Docker siempre está activada. |
-| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` | Dónde guarda el uso el mod (o el tap de statusline). |
+| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` | Dónde guardan el uso el mod (o el tap de statusline) y el [ayudante de uso de Antigravity](#uso-de-antigravity). |
 | `HABBLAUD_DEMO` | desactivado | `1` activa el modo demostración al iniciar. |
 | `HABBLAUD_ALLOWED_HOSTS` | — | Nombres extra aceptados en la dirección (p. ej., `meu-mac.local`), además de `localhost` y las IP. |
 | `HABBLAUD_TERMINAL` | activada (solo con acceso local) | `0` desactiva la terminal, responder y enviar mensajes desde la oficina y el editor de personajes. Con el puerto expuesto ya quedan desactivados, sin opción de activarlos. |
@@ -1033,7 +1073,7 @@ Más detalles del servidor en [`server/README.md`](server/README.md).
 | --- | --- | --- |
 | `<conta>/sessions/` | `/claude/<conta>/sessions` (solo lectura) | Sesiones abiertas y sus estados. |
 | `<conta>/projects/` | `/claude/<conta>/projects` (solo lectura) | Transcripts de las sesiones y de los subagentes. |
-| `~/.habblaud/usage/` | `/usage` (solo lectura) | Uso capturado por el mod (o por el tap de statusline). |
+| `~/.habblaud/usage/` | `/usage` (solo lectura) | Uso capturado por el mod (o por el tap de statusline) y `antigravity-usage.json` del [ayudante de uso de Antigravity](#uso-de-antigravity). |
 | volumen `habblaud-data` | `/data` | Datos del propio Habblaud (nombres de los personajes, línea de tiempo del timelapse y estadísticas de Mi día). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (solo lectura) | Solo después de `npm run remote:setup`: el certificado y la clave del servidor del [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes) (nunca la clave de la CA). |
 
@@ -1070,6 +1110,9 @@ los pasa al contenedor.
   El [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes) también, y solo existe después de `npm run remote:setup`.
 - **Sin credenciales:** Habblaud no lee contraseñas ni tokens de acceso. Del `.claude.json` de cada cuenta aprovecha
   solo el correo, la organización y la caché de `/usage`; el uso en vivo viene del mod (o del tap de statusline).
+- **Uso de Antigravity:** el ayudante opcional (`npm run antigravity-usage:install`) es la única parte que ejecuta
+  `agy`, en tu ordenador y con tu usuario; Habblaud solo lee el pequeño archivo que escribe. Consulta
+  [Uso de Antigravity](#uso-de-antigravity).
 - **Secretos enmascarados:** los tokens y contraseñas con formato conocido (`Bearer`, `-u usuário:senha`, `TOKEN=`,
   claves `sk-…`, `ghp_…`, `AKIA…`, JWTs, contraseñas en URLs) se convierten en `***` antes de llegar al navegador.
 - **Protegido contra sitios maliciosos:** el servidor rechaza direcciones que no sean `localhost`/IP (DNS rebinding) y
@@ -1213,6 +1256,17 @@ Ejecuta `npm run mod:install` (o, en Claude Code anterior a 2.1.287, `npm run us
 `npm run mod:status` (o `npm run usage:status`). Los números llegan después de la siguiente respuesta en una sesión
 abierta de esa cuenta; en una sesión abierta antes de la instalación, ejecuta `/reload-plugins` o vuelve a abrir la
 sesión. Un **—** en lugar del porcentaje significa que la ventana se reinició desde la última recolección.
+
+</details>
+
+<details>
+<summary><b>La tarjeta de Antigravity no tiene barras de uso</b></summary>
+
+Activa el ayudante con `npm run antigravity-usage:install` en el ordenador donde iniciaste sesión en Antigravity y
+compruébalo con `npm run antigravity-usage:status`. Si dice que `agy` necesita iniciar sesión, ejecuta `agy` una vez e
+inicia sesión; la tarea sigue intentándolo cada 5 minutos. Los demás fallos quedan en
+`~/.habblaud/logs/antigravity-usage.log` (una línea cada uno). Con varias carpetas de Antigravity, solo
+`~/.gemini/antigravity-cli` recibe las barras.
 
 </details>
 
