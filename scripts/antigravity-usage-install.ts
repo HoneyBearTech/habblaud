@@ -325,6 +325,31 @@ function usageFile(env: NodeJS.ProcessEnv, home: string): string {
   return join(usageDirOf(env, home), USAGE_FILE);
 }
 
+/** HABBLAUD_USAGE_DIR saved in a job file (plist or systemd service), or undefined when it has none. */
+export function savedUsageDir(content: string): string | undefined {
+  const plist = /<key>HABBLAUD_USAGE_DIR<\/key>\s*<string>([^<]*)<\/string>/.exec(content);
+  if (plist) return plist[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const unit = /^Environment="HABBLAUD_USAGE_DIR=((?:[^"\\]|\\.)*)"$/m.exec(content);
+  if (unit) return unit[1].replace(/\\(.)/g, '$1').replace(/%%/g, '%');
+  return undefined;
+}
+
+/**
+ * The usage file of the installed job: the HABBLAUD_USAGE_DIR saved in its plist or service, else the default folder
+ * (never the HABBLAUD_USAGE_DIR of the current shell, which may differ from the one the job was installed with).
+ */
+export function installedUsageFile(platform: Platform, home: string): string {
+  const files = jobFiles(platform, home);
+  let content = '';
+  try {
+    if (files?.[0]) content = readFileSync(files[0].path, 'utf8');
+  } catch {
+    // not installed: the default folder
+  }
+  const saved = savedUsageDir(content);
+  return join(saved && isAbsolute(saved) ? saved : usageDirOf({}, home), USAGE_FILE);
+}
+
 /** Extra environment a background job gets (launchd/systemd), passed on to the first run when the installer has it. */
 const FIRST_RUN_ENV = ['USER', 'TMPDIR', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
 
@@ -400,14 +425,14 @@ function install(opts: RunOptions, ctx: RunContext): number {
 }
 
 function uninstall(opts: RunOptions, ctx: RunContext): number {
-  const { env, home, out, platform } = ctx;
+  const { home, out, platform } = ctx;
   const files = jobFiles(platform, home);
   if (!files) {
     out(unsupported(platform));
     return 1;
   }
   const present = files.filter((f) => existsSync(f.path));
-  const usage = usageFile(env, home);
+  const usage = installedUsageFile(platform, home);
   const hasUsage = existsSync(usage);
   if (!present.length && !hasUsage) {
     out(tr("= the Antigravity usage job wasn't installed"));
@@ -443,7 +468,7 @@ function uninstall(opts: RunOptions, ctx: RunContext): number {
 }
 
 function status(ctx: RunContext): number {
-  const { env, home, out, platform } = ctx;
+  const { home, out, platform } = ctx;
   const files = jobFiles(platform, home);
   if (!files) out(unsupported(platform));
   else {
@@ -455,9 +480,9 @@ function status(ctx: RunContext): number {
       out(on ? tr('• job: installed and on ({0}), every 5 minutes', [tildify(files[0].path, home)]) : tr('• job: installed but not running ({0}); run npm run antigravity-usage:install again', [tildify(files[0].path, home)]));
     }
   }
-  const usage = usageFile(env, home);
+  const usage = installedUsageFile(platform, home);
   const last = lastNumbers(usage, ctx.now.getTime());
-  out(`• ${tildify(usage, home)}: ${last ?? tr('no numbers yet')}`);
+  out(`• ${usage}: ${last ?? tr('no numbers yet')}`);
   return 0;
 }
 

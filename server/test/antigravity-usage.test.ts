@@ -10,6 +10,7 @@ import {
   findAgy,
   firstRunEnv,
   helperResult,
+  installedUsageFile,
   jobCommands,
   jobEnv,
   jobFiles,
@@ -17,6 +18,7 @@ import {
   parseArgs,
   plistFor,
   run,
+  savedUsageDir,
   systemdArg,
   systemdService,
   systemdTimer,
@@ -327,6 +329,15 @@ describe('antigravity-usage-install: job files', () => {
     expect(systemdArg('/a "b"/50%/$HOME\\x')).toBe('"/a \\"b\\"/50%%/$$HOME\\\\x"');
   });
 
+  it('the job file keeps the usage folder: read back from the plist and from the service', () => {
+    const dir = '/data/R&D "usage" 50%\\x';
+    expect(savedUsageDir(plistFor({ ...JOB, usageDir: dir }))).toBe(dir);
+    expect(savedUsageDir(systemdService({ ...JOB, usageDir: dir }))).toBe(dir);
+    expect(savedUsageDir(plistFor(JOB))).toBeUndefined();
+    expect(savedUsageDir(systemdService(JOB))).toBeUndefined();
+    expect(savedUsageDir('')).toBeUndefined();
+  });
+
   it('the first run gets the job environment plus USER, TMPDIR, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS when set', () => {
     const env = { USER: 'someone', TMPDIR: '/tmp/x', XDG_RUNTIME_DIR: '/run/user/1000', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus', HOME: '/elsewhere', SECRET_TOKEN: 'nope', PATH: '/whatever' };
     const e = firstRunEnv({ ...JOB, usageDir: '/data/usage' }, env);
@@ -461,6 +472,31 @@ describe.skipIf(process.platform === 'win32')('antigravity-usage-install: run (f
     writeFileSync(log, 'earlier line\n');
     expect(run(opts('install'), ctx('darwin'))).toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('earlier line\n');
+  });
+
+  it('status and uninstall use the usage folder saved in the job, not the one of the current shell', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const saved = join(tmp.dir, `saved ${platform}`);
+      const other = join(tmp.dir, `other ${platform}`);
+      expect(run(opts('install'), ctx(platform, { PATH: '/usr/bin', HABBLAUD_USAGE_DIR: saved }))).toBe(0);
+      expect(installedUsageFile(platform, home)).toBe(join(saved, 'antigravity-usage.json'));
+      for (const d of [saved, other]) {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'antigravity-usage.json'), JSON.stringify({ fetchedAt: 1_790_000_000_000 - 60_000, groups: [] }));
+      }
+      lines = [];
+      run(opts('status'), ctx(platform, { PATH: '/usr/bin', HABBLAUD_USAGE_DIR: other }));
+      // The real path, not a ~ form.
+      expect(lines).toContain(`• ${join(saved, 'antigravity-usage.json')}: last numbers fetched 1 min ago`);
+      expect(run(opts('uninstall'), ctx(platform, { PATH: '/usr/bin', HABBLAUD_USAGE_DIR: other }))).toBe(0);
+      expect(existsSync(join(saved, 'antigravity-usage.json'))).toBe(false);
+      expect(existsSync(join(other, 'antigravity-usage.json'))).toBe(true);
+    }
+    // No job installed: the default folder, whatever the shell says.
+    expect(installedUsageFile('darwin', home)).toBe(join(home, '.habblaud', 'usage', 'antigravity-usage.json'));
+    lines = [];
+    run(opts('status'), ctx('darwin', { PATH: '/usr/bin', HABBLAUD_USAGE_DIR: join(tmp.dir, 'other darwin') }));
+    expect(lines).toContain(`• ${join(home, '.habblaud', 'usage', 'antigravity-usage.json')}: no numbers yet`);
   });
 
   it('the first run passes on USER, TMPDIR, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the installer', () => {
