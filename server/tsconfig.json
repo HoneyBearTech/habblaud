@@ -4,8 +4,8 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  // The host scripts in TypeScript (docker-up, installers of the statusline tap, the permission hook, the mod and the
+  // The host scripts in TypeScript (docker-up, installers of the statusline tap, the Antigravity usage helper, the permission hook, the mod and the
   // Codex hooks, helper for the messages to Codex, generator of the fictional timelapse, version publishing) are also
   // checked.
-  "include": [".", "../shared", "../scripts/docker-up.ts", "../scripts/statusline-install.ts", "../scripts/hooks-install.ts", "../scripts/mod-install.ts", "../scripts/codex-install.ts", "../scripts/codex-bridge.ts", "../scripts/remote-setup.ts", "../scripts/remote-mdns.ts", "../scripts/demo-timeline.ts", "../scripts/release.ts"]
+  "include": [".", "../shared", "../scripts/docker-up.ts", "../scripts/statusline-install.ts", "../scripts/antigravity-usage-install.ts", "../scripts/hooks-install.ts", "../scripts/mod-install.ts", "../scripts/codex-install.ts", "../scripts/codex-bridge.ts", "../scripts/remote-setup.ts", "../scripts/remote-mdns.ts", "../scripts/demo-timeline.ts", "../scripts/release.ts"]
 }

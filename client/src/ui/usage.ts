@@ -11,9 +11,12 @@
 // (HABBLAUD_COPILOT_CREDIT_LIMIT), a bar "140 of 1,500 AI credits" with the percent and "resets in N days"; without
 // one, the month's and today's credits in a line (the tooltip says how to get a bar); with none this month, a message.
 // While the session files are still being read for the first time ('counting'), "Counting Copilot AI credits…", never 0.
-// Antigravity account: its files have no usage-limit data, so the card only says so (no bar, no setup steps).
-import type { AccountInfo, CreditUsage } from '../../../shared/types';
-import type { UiContext } from './context';
+// Antigravity account: the numbers come from a helper on the host (npm run antigravity-usage:install) that fetches
+// them every 5 minutes, per model group ('antigravity' usage, `groups`). The card keeps the same two bars as the others
+// (5h and Week): each shows the group closest to that limit, with a short group tag; the tooltip shows every group with
+// its own two bars. With no numbers yet, "How to enable" opens the help at "Antigravity usage".
+import type { AccountInfo, AccountUsage, CreditUsage, UsageGroup, UsageWindow } from '../../../shared/types';
+import type { HelpSection, UiContext } from './context';
 import { h, KeyedList, setAttr, setHidden, setStyleVar, setText, setTitle, setVariant } from './dom';
 import { daysUntil, FIVE_HOURS_MS, formatCredits, relativeTime, usageLevel, usageWindowView, WEEK_MS, type UsageWindowView } from './format';
 import { ICONS } from './icons';
@@ -27,6 +30,7 @@ export const SOURCE_LABEL: Record<NonNullable<AccountInfo['usage']>['source'], s
   statusline: tr('live (Claude Code statusline)'),
   codex: tr('Codex files'),
   copilot: tr('Copilot files'),
+  antigravity: tr('Antigravity usage helper'),
 };
 
 /** Source to show: the live file may have been written by the Habblaud mod or by the tap. */
@@ -51,6 +55,16 @@ export const USAGE_SETUP_STEPS: readonly [string, string][] = [
   ['/usage', tr('Without installing anything: run `/usage` in Claude Code on this account to refresh the cache (the numbers go stale until the next time).')],
 ];
 
+/** How to turn on the usage of an Antigravity account (help). Parts between backticks become code. */
+export const ANTIGRAVITY_USAGE_STEPS: readonly [string, string][] = [
+  [
+    'npm run antigravity-usage:install',
+    tr('Turns it on: a background job (launchd on macOS, systemd on Linux) that fetches the numbers every 5 minutes. It runs once right away and says whether it worked.'),
+  ],
+  ['npm run antigravity-usage:status', tr('Shows whether the job is on and how old the last numbers are.')],
+  ['npm run antigravity-usage:uninstall', tr('Turns it off: removes the job and the numbers it wrote.')],
+];
+
 /** Text with parts `assim` as code. */
 export function richText(text: string): Node[] {
   return text.split('`').map((part, i) => (i % 2 ? h('code', { class: 'ui-usage-setup__inline', text: part }) : document.createTextNode(part)));
@@ -61,6 +75,8 @@ interface Meter {
   bar: HTMLElement;
   pct: HTMLElement;
   reset: HTMLElement;
+  /** Antigravity: short name of the model group shown in the bar ("" on the other accounts). */
+  tag: HTMLElement;
   resetLong: HTMLElement;
   resetShort: HTMLElement;
 }
@@ -92,6 +108,9 @@ interface CardRefs {
   tipRows: HTMLElement;
   tipNote: HTMLElement;
   tipSetup: HTMLElement;
+  /** Antigravity: each model group with its own 5h and weekly bars. */
+  tipGroups: HTMLElement;
+  groupMeters: { el: HTMLElement; name: HTMLElement; meters: HTMLElement; five: Meter; week: Meter }[];
 }
 
 let tipSeq = 0;
@@ -101,7 +120,8 @@ function createMeter(long: string, short: string, title: string): Meter {
   const pct = h('span', { class: 'ui-meter__pct' });
   const resetLong = h('span', { class: 'ui-meter__reset-long' });
   const resetShort = h('span', { class: 'ui-meter__reset-short' });
-  const reset = h('span', { class: 'ui-meter__reset' }, resetLong, resetShort);
+  const tag = h('span', { class: 'ui-meter__tag' });
+  const reset = h('span', { class: 'ui-meter__reset' }, tag, resetLong, resetShort);
   const label = h(
     'span',
     { class: 'ui-meter__label' },
@@ -109,10 +129,13 @@ function createMeter(long: string, short: string, title: string): Meter {
     h('span', { class: 'ui-meter__label-short', text: short, attrs: { 'aria-hidden': 'true' } }),
   );
   const el = h('div', { class: 'ui-meter', role: 'img', attrs: { 'aria-label': title } }, label, bar, pct, reset);
-  return { el, bar, pct, reset, resetLong, resetShort };
+  return { el, bar, pct, reset, tag, resetLong, resetShort };
 }
 
-function updateMeter(m: Meter, view: UsageWindowView | null, windowName: string): void {
+function updateMeter(m: Meter, view: UsageWindowView | null, windowName: string, group?: string): void {
+  setText(m.tag, group && view ? groupTag(group) : '');
+  setTitle(m.tag, group && view ? group : '');
+  if (group && view) windowName = `${windowName} · ${group}`;
   if (!view || view.pct === null) {
     setVariant(m.el, 'is-', 'none');
     m.el.classList.remove('is-zero');
@@ -153,12 +176,12 @@ function syncRows(dl: HTMLElement, rows: [string, string][]): void {
   });
 }
 
-/** Step by step to turn on the usage (card tooltip and help). */
-export function createUsageSetup(): HTMLElement {
+/** Step by step to turn on the usage (card tooltip and help); by default, the steps of the default tool. */
+export function createUsageSetup(steps: readonly [string, string][] = USAGE_SETUP_STEPS): HTMLElement {
   return h(
     'ol',
     { class: 'ui-usage-setup' },
-    ...USAGE_SETUP_STEPS.map(([cmd, text]) => h('li', {}, h('code', { class: 'ui-usage-setup__cmd', text: cmd }), h('span', {}, ...richText(text)))),
+    ...steps.map(([cmd, text]) => h('li', {}, h('code', { class: 'ui-usage-setup__cmd', text: cmd }), h('span', {}, ...richText(text)))),
   );
 }
 
@@ -166,7 +189,49 @@ export function createUsageSetup(): HTMLElement {
 export type CardState = 'ok' | 'stale' | 'empty' | 'noquota';
 
 function hasWindows(a: Pick<AccountInfo, 'usage'>): boolean {
-  return !!a.usage && !!(a.usage.fiveHour || a.usage.sevenDay);
+  return !!a.usage && !!(a.usage.fiveHour || a.usage.sevenDay || a.usage.groups?.some((g) => g.fiveHour || g.sevenDay));
+}
+
+/**
+ * An Antigravity reading from the helper (model groups) in which every window has reset since it was taken: there are
+ * numbers, just no current ones. Shown as outdated with its age, never as "no data / turn on the helper".
+ */
+export function antigravityRolledOver(a: Pick<AccountInfo, 'usage'>): boolean {
+  const u = a.usage;
+  return u?.source === 'antigravity' && !!u.groups?.length && !hasWindows(a);
+}
+
+/** A window of an Antigravity model group, with the group's name. */
+export interface GroupWindow {
+  group: string;
+  win: UsageWindow;
+}
+
+/**
+ * The two bars of an Antigravity card: for each window (5h, week), the model group closest to its limit (the highest
+ * percent used; the first one on a tie). A window a group no longer has (its reset passed) is left out.
+ */
+export function antigravityBars(u: Pick<AccountUsage, 'groups'> | undefined): { five?: GroupWindow; week?: GroupWindow } {
+  const pick = (key: 'fiveHour' | 'sevenDay'): GroupWindow | undefined => {
+    let best: GroupWindow | undefined;
+    for (const g of u?.groups ?? []) {
+      const win = g[key];
+      if (win && (!best || win.utilization > best.win.utilization)) best = { group: g.name, win };
+    }
+    return best;
+  };
+  const out: { five?: GroupWindow; week?: GroupWindow } = {};
+  const five = pick('fiveHour');
+  const week = pick('sevenDay');
+  if (five) out.five = five;
+  if (week) out.week = week;
+  return out;
+}
+
+/** Short tag of a model group next to its bar: its first word, at most 8 characters ("Main Models" → "Main"). */
+export function groupTag(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? '';
+  return first.length > 8 ? `${first.slice(0, 7)}…` : first;
 }
 
 /** Effective state of the card. */
@@ -175,6 +240,8 @@ export function cardState(a: Pick<AccountInfo, 'usage' | 'usageStatus'>): CardSt
   if (a.usage?.noQuota) return 'noquota';
   // Copilot: its AI credits are the numbers (no windows).
   if (copilotCredits(a)) return a.usageStatus === 'stale' ? 'stale' : 'ok';
+  // An Antigravity reading whose every window has reset: outdated numbers (with their age), not "no data".
+  if (antigravityRolledOver(a)) return 'stale';
   // A reading with none of the windows (e.g. /usage cache with no numbers) counts as "no data".
   if (!hasWindows(a)) return 'empty';
   return a.usageStatus === 'ok' ? 'ok' : 'stale';
@@ -200,7 +267,7 @@ export function usageMessage(a: Pick<AccountInfo, 'usage' | 'usageStatus' | 'pro
   const state = cardState(a);
   if (state === 'noquota') return [tr('no quota'), tr('no quota')];
   if (isCodex(a)) return [tr('no data yet'), tr('no data')];
-  if (isAntigravity(a)) return [tr('no usage-limit data in its files'), tr('no data')];
+  if (isAntigravity(a)) return [tr('no usage data yet'), tr('no data')];
   if (isCopilot(a)) {
     // Still reading the session files for the first time: no numbers yet, but not "none used" either.
     if (copilotCounting(a)) return [tr('Counting Copilot AI credits…'), tr('counting…')];
@@ -243,9 +310,13 @@ export function copilotUsageNote(a: Pick<AccountInfo, 'provider' | 'usage'>): st
 }
 
 /** Explanation of the card of an Antigravity account (tooltip); '' on the others. */
-export function antigravityUsageNote(a: Pick<AccountInfo, 'provider'>): string {
+export function antigravityUsageNote(a: Pick<AccountInfo, 'provider' | 'usage' | 'usageStatus'>): string {
   if (!isAntigravity(a)) return '';
-  return tr('Antigravity writes no usage-limit data to its files, so there is no usage bar and nothing to set up.');
+  const state = cardState(a);
+  if (state === 'empty') return tr('No usage numbers yet: turn on the usage helper on the computer where you use Antigravity (“How to enable”).');
+  if (antigravityRolledOver(a)) return tr('No current numbers: every limit has reset since the last reading. Is the usage helper still running? Check with npm run antigravity-usage:status.');
+  if (state === 'stale') return tr('Old numbers: is the usage helper still running? Check with npm run antigravity-usage:status.');
+  return tr('Each bar shows the model group closest to that limit. A helper on this computer fetches the numbers every 5 minutes.');
 }
 
 /** Explanation of the card of a Codex account (tooltip); '' on the others. */
@@ -353,7 +424,7 @@ export class UsageCards {
         class: 'ui-usage-card__how',
         type: 'button',
         title: tr("How to show this account's usage (opens help at “Accounts and usage”)"),
-        on: { click: () => this.ctx.openHelp(howBtn.dataset.help === 'codex' ? 'codex' : 'usage') },
+        on: { click: () => this.ctx.openHelp(helpSectionOf(howBtn.dataset.help)) },
       },
       howLong,
       howShort,
@@ -363,7 +434,8 @@ export class UsageCards {
     const tipRows = h('dl', { class: 'ui-kv' });
     const tipNote = h('p', { class: 'ui-usage-tip__note' });
     const tipSetup = h('div', { class: 'ui-usage-tip__setup' }, h('p', { class: 'ui-usage-tip__setup-title', text: tr('How to get live usage') }), createUsageSetup());
-    const tip = h('div', { class: 'ui-usage-tip', role: 'tooltip', attrs: { id: tipId } }, tipTitle, tipRows, tipNote, tipSetup);
+    const tipGroups = h('div', { class: 'ui-usage-tip__groups', hidden: true });
+    const tip = h('div', { class: 'ui-usage-tip', role: 'tooltip', attrs: { id: tipId } }, tipTitle, tipRows, tipGroups, tipNote, tipSetup);
     const card = h(
       'div',
       { class: 'ui-usage-card', tabIndex: 0, attrs: { 'aria-describedby': tipId } },
@@ -398,6 +470,8 @@ export class UsageCards {
       tipRows,
       tipNote,
       tipSetup,
+      tipGroups,
+      groupMeters: [],
     });
     return card;
   }
@@ -418,10 +492,15 @@ export class UsageCards {
     const usage = a.usage;
     const state = cardState(a);
     setVariant(card, 'is-', state);
-    const five = usage ? usageWindowView(usage.fiveHour, usage.fetchedAt, now, FIVE_HOURS_MS) : null;
-    const week = usage ? usageWindowView(usage.sevenDay, usage.fetchedAt, now, WEEK_MS) : null;
+    // Antigravity: each bar shows the model group closest to that limit.
+    const groupBars = agy ? antigravityBars(usage) : {};
+    // Antigravity with every window reset: both bars show "renewed" (a window that reset at the reading's own time).
+    const rolledOver = agy && antigravityRolledOver(a);
+    const renewed = usage && rolledOver ? { utilization: 0, resetsAt: usage.fetchedAt } : undefined;
+    const five = usage ? usageWindowView(agy ? (groupBars.five?.win ?? renewed) : usage.fiveHour, usage.fetchedAt, now, FIVE_HOURS_MS) : null;
+    const week = usage ? usageWindowView(agy ? (groupBars.week?.win ?? renewed) : usage.sevenDay, usage.fetchedAt, now, WEEK_MS) : null;
     const bar = copilot ? creditsBar(copilotCredits(a) ?? { month: 0, today: 0, resetsAt: 0 }) : undefined;
-    const showMeters = hasWindows(a) || !!bar;
+    const showMeters = hasWindows(a) || !!bar || rolledOver;
     setHidden(r.meters, !showMeters);
     setHidden(r.five.el, !!bar);
     setHidden(r.week.el, !!bar);
@@ -433,8 +512,8 @@ export class UsageCards {
       setTitle(r.creditsLine, copilotUsageNote(a));
     }
     else if (usage && showMeters) {
-      updateMeter(r.five, five, tr('5-hour session'));
-      updateMeter(r.week, week, tr('Week'));
+      updateMeter(r.five, five, tr('5-hour session'), groupBars.five?.group);
+      updateMeter(r.week, week, tr('Week'), groupBars.week?.group);
     }
     r.meters.classList.toggle('is-dim', state !== 'ok');
 
@@ -463,15 +542,45 @@ export class UsageCards {
     setText(r.msgShort, msgShort);
     // Copilot: the message is the credits line (or "none this month") whenever there is no bar.
     setHidden(r.msg, copilot ? !!bar : state !== 'empty' && state !== 'noquota');
-    // Copilot: nothing to enable (its credits are counted from the session files). Antigravity: nothing to enable either.
-    setHidden(r.how, state === 'noquota' || copilot || agy);
+    // Copilot: nothing to enable (its credits are counted from the session files). Antigravity: the usage helper.
+    setHidden(r.how, state === 'noquota' || copilot);
     r.msg.classList.toggle('is-noquota', state === 'noquota');
     setTitle(r.msg, state === 'noquota' ? codexUsageNote(a, now) : agy ? antigravityUsageNote(a) : copilotUsageNote(a));
     setText(r.howLong, codex ? tr('How it works') : tr('How to enable'));
     setText(r.howShort, codex ? tr('Learn more') : tr('Enable'));
-    r.how.dataset.help = codex ? 'codex' : 'usage';
-    setTitle(r.how, codex ? tr('How Codex usage reaches Habblaud (opens help at “Codex”)') : tr("How to show this account's usage (opens help at “Accounts and usage”)"));
+    r.how.dataset.help = codex ? 'codex' : agy ? 'antigravity' : 'usage';
+    setTitle(
+      r.how,
+      codex
+        ? tr('How Codex usage reaches Habblaud (opens help at “Codex”)')
+        : agy
+          ? tr('How to show Antigravity usage (opens help at “Antigravity usage”)')
+          : tr("How to show this account's usage (opens help at “Accounts and usage”)"),
+    );
     this.updateTip(r, a, state, five, week, now);
+  }
+
+  /** Antigravity tooltip: every model group with its own 5h and weekly bars (none on the other accounts). */
+  private updateTipGroups(r: CardRefs, u: AccountUsage | undefined, state: CardState, now: number): void {
+    const groups: UsageGroup[] = u?.groups ?? [];
+    setHidden(r.tipGroups, !groups.length);
+    while (r.groupMeters.length > groups.length) r.groupMeters.pop()!.el.remove();
+    groups.forEach((g, i) => {
+      let gm = r.groupMeters[i];
+      if (!gm) {
+        const name = h('p', { class: 'ui-usage-tip__group-name' });
+        const five = createMeter('5h', '5h', tr('5-hour session'));
+        const week = createMeter(tr('Week'), tr('Wk.'), tr('Weekly limit'));
+        const meters = h('div', { class: 'ui-usage-card__meters' }, five.el, week.el);
+        gm = { el: h('div', { class: 'ui-usage-tip__group' }, name, meters), name, meters, five, week };
+        r.groupMeters.push(gm);
+        r.tipGroups.append(gm.el);
+      }
+      setText(gm.name, g.name);
+      gm.meters.classList.toggle('is-dim', state !== 'ok');
+      updateMeter(gm.five, u ? usageWindowView(g.fiveHour, u.fetchedAt, now, FIVE_HOURS_MS) : null, tr('5-hour session'));
+      updateMeter(gm.week, u ? usageWindowView(g.sevenDay, u.fetchedAt, now, WEEK_MS) : null, tr('Week'));
+    });
   }
 
   /** Copilot credit bar: the month's credits against the allowance (the percent may pass 100; the bar stops full). */
@@ -504,7 +613,8 @@ export class UsageCards {
     rows.push([tr('Folder'), a.configDir]);
     rows.push([tr('Open sessions'), String(a.sessions)]);
     const u = a.usage;
-    if (u && (u.fiveHour || u.sevenDay)) {
+    const agy = isAntigravity(a);
+    if (u && !agy && (u.fiveHour || u.sevenDay)) {
       rows.push([tr('5 h session'), five?.summary ?? '—']);
       rows.push([tr('Week'), week?.summary ?? '—']);
       // Opus and Sonnet are Claude windows: on Codex they don't exist.
@@ -529,9 +639,10 @@ export class UsageCards {
     }
     syncRows(r.tipRows, rows);
 
+    this.updateTipGroups(r, agy ? u : undefined, state, now);
     // Codex: its own explanation, without the Claude Code step by step (there is nothing to install for the usage).
-    if (isAntigravity(a)) {
-      // Antigravity: no usage-limit data in its files; no setup steps.
+    if (agy) {
+      // Antigravity: each group's bars above; the setup steps are in the help ("How to enable").
       setText(r.tipNote, antigravityUsageNote(a));
       setHidden(r.tipNote, false);
       setHidden(r.tipSetup, true);
@@ -564,4 +675,9 @@ export class UsageCards {
     const live = u?.source === 'statusline' && state === 'ok';
     setHidden(r.tipSetup, live);
   }
+}
+
+/** Help section a card's "How to enable" opens. */
+function helpSectionOf(v: string | undefined): HelpSection {
+  return v === 'codex' || v === 'antigravity' ? v : 'usage';
 }

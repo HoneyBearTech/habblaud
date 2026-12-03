@@ -1,11 +1,12 @@
-// Help ("?"): legend of statuses and icons, controls, what the office shows, accounts and usage, and Codex.
+// Help ("?"): legend of statuses and icons, controls, what the office shows, accounts and usage, Codex and the
+// Antigravity usage helper.
 import type { AgentStatus } from '../../../shared/types';
 import type { HelpSection } from './context';
 import { h, iconButton, prefersReducedMotion } from './dom';
 import { ICONS } from './icons';
 import { SHELL_STAGES, STATUS_LABEL } from './model';
 import { CODEX_LIVE_HINT } from './provider';
-import { createUsageSetup, richText } from './usage';
+import { ANTIGRAVITY_USAGE_STEPS, createUsageSetup, richText } from './usage';
 import { createAccountChip, updateAccountChip } from './widgets';
 import { tr } from '../../../shared/i18n';
 
@@ -66,6 +67,13 @@ const CODEX_HELP: string[] = [
   tr('Codex questions are answered in Codex itself.'),
   tr("Usage: comes from Codex's session files, with nothing to install, and only refreshes while a session is running (that's why the card shows its age, e.g. “12 min ago”). “no quota” means no quota or credits to use right now."),
   tr("My day: Codex counts tokens but doesn't record cost."),
+];
+
+/** Antigravity usage: where the numbers come from (snippets `assim` become code). */
+const ANTIGRAVITY_USAGE_HELP: string[] = [
+  tr("The Antigravity card shows its 5-hour and weekly limits. Antigravity has model groups with limits of their own: each bar shows the group closest to that limit, with the group's short name next to it, and hovering the card shows every group."),
+  tr('Habblaud never signs in to Antigravity: a small helper on your computer runs `agy usage --json` every 5 minutes (agy 1.5.22 or newer, signed in) and leaves only the numbers in the usage folder. Numbers older than 30 minutes are grayed out.'),
+  tr('With Habblaud in Docker on a Linux machine, run the commands on that machine (not in the container), as the user that runs Habblaud. To keep the job running while you are logged out: `loginctl enable-linger`.'),
 ];
 
 /** The end of the wait (the server marks it with a ✅ or ❌ activity). */
@@ -160,6 +168,7 @@ export class HelpDialog {
         ),
         this.usageSection(),
         this.codexSection(),
+        this.antigravitySection(),
       ),
     );
     // A click on the backdrop (outside the content) closes it.
@@ -269,6 +278,20 @@ export class HelpDialog {
       h('ul', { class: 'ui-help__list' }, ...CODEX_HELP.map((text) => h('li', {}, ...richText(text)))),
     );
     this.sections.set('codex', el);
+    return el;
+  }
+
+  /** Antigravity usage (the "How to enable" on an Antigravity usage card opens here). */
+  private antigravitySection(): HTMLElement {
+    const el = h(
+      'section',
+      { class: 'ui-help__usage', attrs: { 'aria-labelledby': 'ui-help-antigravity' } },
+      h('h3', { text: tr('Antigravity usage'), tabIndex: -1, attrs: { id: 'ui-help-antigravity' } }),
+      h('ul', { class: 'ui-help__list' }, ...ANTIGRAVITY_USAGE_HELP.map((text) => h('li', {}, ...richText(text)))),
+      h('p', { class: 'ui-help__lead', text: tr('In the Habblaud folder, on the computer where you use Antigravity:') }),
+      createUsageSetup(ANTIGRAVITY_USAGE_STEPS),
+    );
+    this.sections.set('antigravity', el);
     return el;
   }
 

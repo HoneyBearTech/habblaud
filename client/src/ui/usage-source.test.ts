@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AccountInfo, CreditUsage } from '../../../shared/types';
-import { antigravityUsageNote, cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
+import type { AccountInfo, CreditUsage, UsageGroup } from '../../../shared/types';
+import { antigravityBars, antigravityRolledOver, antigravityUsageNote, cardState, codexUsageNote, copilotCounting, copilotCredits, copilotUsageNote, creditsBar, creditsResetText, groupTag, showsUsageAge, sourceLabel, usageMessage, usageSubtitle } from './usage';
 
 const MIN = 60_000;
 type Acc = Pick<AccountInfo, 'usage' | 'usageStatus' | 'provider' | 'email' | 'plan' | 'configDir'>;
@@ -110,17 +110,69 @@ describe('usage card of a Copilot account', () => {
 });
 
 describe('usage card of an Antigravity account', () => {
-  const agy: Acc = { provider: 'antigravity', usageStatus: 'disabled', configDir: '~/.gemini/antigravity-cli' };
+  const H = 60 * MIN;
+  const agy = (over: Partial<Acc> = {}): Acc => ({ provider: 'antigravity', usageStatus: 'disabled', configDir: '~/.gemini/antigravity-cli', ...over });
+  const groups = [
+    { name: 'Main Models', fiveHour: { utilization: 11.4, resetsAt: 2 * H }, sevenDay: { utilization: 4.2, resetsAt: 100 * H } },
+    { name: 'Other Models', fiveHour: { utilization: 0 }, sevenDay: { utilization: 0 } },
+  ];
+  const withData = (status: Acc['usageStatus'] = 'ok', g: UsageGroup[] = groups) => agy({ usageStatus: status, usage: { source: 'antigravity', fetchedAt: 0, groups: g } });
 
-  it('no usage-limit data: a message, no bar, no age and nothing to set up', () => {
-    expect(cardState(agy)).toBe('empty');
-    expect(usageMessage(agy)).toEqual(['no usage-limit data in its files', 'no data']);
-    expect(antigravityUsageNote(agy)).toMatch(/no usage-limit data/);
-    expect(antigravityUsageNote(agy)).toMatch(/nothing to set up/);
+  it('no numbers yet: says so, offers "How to enable" (the helper), no bar and no age', () => {
+    expect(cardState(agy())).toBe('empty');
+    expect(usageMessage(agy())).toEqual(['no usage data yet', 'no data']);
+    expect(antigravityUsageNote(agy())).toMatch(/turn on the usage helper/);
     expect(antigravityUsageNote(codex())).toBe('');
-    expect(copilotUsageNote(agy)).toBe('');
-    expect(codexUsageNote(agy, 0)).toBe('');
-    expect(showsUsageAge(agy)).toBe(false);
-    expect(usageSubtitle(agy)).toBe('on this computer');
+    expect(copilotUsageNote(agy())).toBe('');
+    expect(codexUsageNote(agy(), 0)).toBe('');
+    expect(showsUsageAge(agy())).toBe(false);
+    expect(usageSubtitle(agy())).toBe('on this computer');
+  });
+
+  it('with numbers: the two bars, each the group closest to its limit; the tooltip note explains it', () => {
+    const a = withData();
+    expect(cardState(a)).toBe('ok');
+    expect(showsUsageAge(a)).toBe(false);
+    expect(antigravityBars(a.usage)).toEqual({ five: { group: 'Main Models', win: groups[0].fiveHour }, week: { group: 'Main Models', win: groups[0].sevenDay } });
+    expect(antigravityUsageNote(a)).toMatch(/closest to that limit/);
+    expect(sourceLabel(a.usage!)).toBe('Antigravity usage helper');
+    // The other group closer to its weekly limit: the Week bar switches to it.
+    const busy = [groups[0], { name: 'Other Models', fiveHour: { utilization: 3, resetsAt: H }, sevenDay: { utilization: 60, resetsAt: 50 * H } }];
+    expect(antigravityBars({ groups: busy })).toMatchObject({ five: { group: 'Main Models' }, week: { group: 'Other Models' } });
+  });
+
+  it('one group unused (0%, no reset time) and the other with no window left after its reset', () => {
+    const g = [{ name: 'Main Models', sevenDay: { utilization: 4.2, resetsAt: 100 * H } }, groups[1]];
+    expect(antigravityBars({ groups: g })).toEqual({ five: { group: 'Other Models', win: { utilization: 0 } }, week: { group: 'Main Models', win: g[0].sevenDay } });
+    expect(antigravityBars(undefined)).toEqual({});
+  });
+
+  it('every window reset since the reading: outdated with its age, never "no data" nor "How to enable"', () => {
+    for (const status of ['ok', 'stale'] as const) {
+      const a = withData(status, [{ name: 'Main Models' }, { name: 'Other Models' }]);
+      expect(antigravityRolledOver(a)).toBe(true);
+      expect(cardState(a)).toBe('stale');
+      expect(showsUsageAge(a)).toBe(true);
+      expect(antigravityUsageNote(a)).toMatch(/^No current numbers: every limit has reset/);
+      expect(antigravityUsageNote(a)).not.toMatch(/turn on the usage helper/);
+    }
+    // No reading at all, or a reading from another source with no windows, stays "no data".
+    expect(antigravityRolledOver(agy())).toBe(false);
+    expect(antigravityRolledOver(withData('ok'))).toBe(false);
+    expect(antigravityRolledOver({ usage: { source: 'antigravity', fetchedAt: 0, groups: [] } })).toBe(false);
+    expect(cardState(agy({ usage: { source: 'antigravity', fetchedAt: 0, groups: [] } }))).toBe('empty');
+  });
+
+  it('outdated numbers: grayed out with their age, and the note says how to check the helper', () => {
+    const a = withData('stale');
+    expect(cardState(a)).toBe('stale');
+    expect(showsUsageAge(a)).toBe(true);
+    expect(antigravityUsageNote(a)).toMatch(/npm run antigravity-usage:status/);
+  });
+
+  it('short group tag: the first word, at most 8 characters', () => {
+    expect(groupTag('Main Models')).toBe('Main');
+    expect(groupTag('  Other  Models ')).toBe('Other');
+    expect(groupTag('Extraordinary models')).toBe('Extraor…');
   });
 });

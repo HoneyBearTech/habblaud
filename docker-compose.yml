@@ -4,7 +4,7 @@
 # docker-compose.override.yml (outside version control) with:
 #   - READ-ONLY mounts of <account>/projects and <account>/sessions at /claude/<account>/...
 #     (never the account's whole folder: credentials and settings live there) and of ~/.habblaud/usage
-#     (5h/weekly usage captured by the statusline tap) at /usage;
+#     (5h/weekly usage captured by the statusline tap, and antigravity-usage.json of the Antigravity usage helper) at /usage;
 #   - from Codex, ONLY <folder>/sessions, <folder>/archived_sessions and <folder>/thread-writer-locks at
 #     /codex/<account>/... (never auth.json, config.toml, history.jsonl, logs or the SQLite databases);
 #   - HABBLAUD_CLAUDE_DIRS, HABBLAUD_CODEX_DIRS, HABBLAUD_COPILOT_DIRS, HABBLAUD_ANTIGRAVITY_DIRS, HABBLAUD_ACCOUNTS and HABBLAUD_USAGE_DIR.

@@ -9,8 +9,8 @@
 //    CLAUDE_CONFIG_DIR or HABBLAUD_CLAUDE_DIRS) and reads the accounts' metadata with detectAccounts.
 // 2. Generates docker-compose.override.yml mounting ONLY <account>/projects and <account>/sessions,
 //    read-only, at /claude/<account>/... — never the account's whole folder, where credentials
-//    and settings are — and the folder of the usage captured by the statusline
-//    (~/.habblaud/usage, created if missing) at /usage, also read-only. Passes
+//    and settings are — and the usage folder (~/.habblaud/usage, created if missing: the numbers of the mod or the
+//    statusline tap, and antigravity-usage.json of the Antigravity usage helper) at /usage, also read-only. Passes
 //    HABBLAUD_CLAUDE_DIRS, HABBLAUD_ACCOUNTS, HABBLAUD_USAGE_DIR and the host's time zone (TZ) to the container.
 //    Codex accounts (~/.codex*, CODEX_HOME or HABBLAUD_CODEX_DIRS; HABBLAUD_CODEX=0 turns it off): ONLY
 //    sessions/, archived_sessions/ and thread-writer-locks/ of each one, read-only, at /codex/<account>/... —
@@ -47,6 +47,8 @@
 // Live 5h/weekly usage: the Habblaud mod (npm run mod:install; Claude Code 2.1.287+) or, in
 // earlier versions, the statusline tap (npm run usage:install). Both write the numbers to the folder
 // mounted at /usage. Without them, the /usage cache read from the accounts at startup is used.
+// Antigravity 5h/weekly usage: the helper that runs on the host (npm run antigravity-usage:install) writes
+// antigravity-usage.json to the same folder; nothing more is mounted. The summary at the end says whether it is up to date.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -128,6 +130,11 @@ function fail(msg: string): never {
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** " · usage up to date" (or outdated, or none) after an account's line; '' when the server didn't say. */
+export function usageNote(status: AccountInfo['usageStatus'] | undefined): string {
+  return status ? ` · ${USAGE_STATUS[status]}` : '';
 }
 
 const USAGE_STATUS: Record<AccountInfo['usageStatus'], string> = {
@@ -963,7 +970,9 @@ async function up(opts: Options, port: number): Promise<void> {
     const src = health.sources?.find((s) => s.label === m.account.id && s.provider === 'antigravity');
     if (!src) continue;
     const state = src.ok ? plural(src.sessions, tr('open session'), tr('open sessions')) : tr('read error ({0})', [src.error ?? tr('unknown')]);
-    say(`  Antigravity ${m.account.short} (${m.account.id}): ${state}`);
+    // The usage comes from the helper on the host (antigravity-usage.json in the mounted usage folder).
+    const usage = health.accounts?.find((a) => a.id === m.account.id)?.usageStatus;
+    say(`  Antigravity ${m.account.short} (${m.account.id}): ${state}${usageNote(usage)}`);
   }
   for (const line of modHint(updateMods(dirs, accounts))) say(line);
   // With the copy failed, the data only exists in the old volume: no suggesting to delete it.

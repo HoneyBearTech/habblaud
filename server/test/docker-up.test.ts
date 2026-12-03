@@ -32,6 +32,7 @@ import {
   planUp,
   renderOverride,
   sanitizeCachedUsage,
+  usageNote,
   worldLine,
   yamlString,
 } from '../../scripts/docker-up';
@@ -49,6 +50,13 @@ const acc = (id: string, extra: Partial<DetectedAccount> = {}): DetectedAccount 
 const slash = (p: string) => p.replaceAll('\\', '/');
 
 describe('docker-up', () => {
+  it('the usage after an account line (also Antigravity, from the helper on the host): up to date, outdated or none', () => {
+    expect(usageNote('ok')).toBe(' · usage up to date');
+    expect(usageNote('stale')).toBe(' · usage outdated');
+    expect(usageNote('disabled')).toBe(' · no usage data');
+    expect(usageNote(undefined)).toBe('');
+  });
+
   it('the Habblaud World line: the default without URL; on with the checked address; the environment counts more than the .env', () => {
     expect(worldLine({})).toBe('Habblaud World: on: https://server.habblaud.com (default)');
     expect(worldLine({ HABBLAUD_WORLD_URL: 'wss://server.habblaud.com/' })).toBe('Habblaud World: on: https://server.habblaud.com');

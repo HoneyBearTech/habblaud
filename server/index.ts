@@ -156,7 +156,7 @@ if (copilot) agents.add(copilot);
 // (HABBLAUD_ANTIGRAVITY=0 turns it off). On even with no Antigravity folder: a shell command that runs `agy` still
 // shows a coworker of its session.
 const antigravityDirs = config.antigravity ? discoverAntigravityDirs(process.env, config.home) : [];
-const antigravity = config.antigravity ? new AntigravitySource({ accounts, office, dirs: antigravityDirs, env: process.env, home: config.home }) : undefined;
+const antigravity = config.antigravity ? new AntigravitySource({ accounts, office, dirs: antigravityDirs, env: process.env, home: config.home, usageDir: config.usageDir }) : undefined;
 if (antigravity) agents.add(antigravity);
 late.office = office;
 late.agents = agents;
@@ -540,6 +540,15 @@ server.listen(config.port, config.host, () => {
   } else {
     log.info(
       tr('   Antigravity: {0}.', [config.antigravity ? tr('no Antigravity folder found (set HABBLAUD_ANTIGRAVITY_DIRS); only nested `agy` commands are shown') : tr('off (HABBLAUD_ANTIGRAVITY=0)')]),
+    );
+  }
+  const agyUsage = antigravity?.usageAccountId();
+  if (agyUsage) {
+    const st = accounts.usageView(agyUsage).status;
+    log.info(
+      tr('   Antigravity usage: {0}.', [
+        st === 'ok' ? tr('up to date') : st === 'stale' ? tr('outdated (is the helper still running? npm run antigravity-usage:status on the host)') : tr('none yet (to turn it on: npm run antigravity-usage:install on the host)'),
+      ]),
     );
   }
   if (office.isDemo()) log.info(tr('   Demo mode on (simulated agents mixed in with the real ones).'));

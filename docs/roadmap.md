@@ -8,9 +8,15 @@
 
 - **Antigravity CLI in the office** (2026-12-02, [PR #17](https://github.com/HoneyBearTech/habblaud/pull/17)): a read-only Antigravity source that reads copies of `conversations/<id>.db`, an ANTIGRAVITY tag and hexagon account chip, live activity, and one-shot runs started by another session's shell command shown as that session's coworker. Left out of World; Docker mounts only `conversations/`, read-only.
 
+- **Antigravity usage bars** (2026-12-03, [PR #19](https://github.com/HoneyBearTech/habblaud/pull/19)): an opt-in host helper (`npm run antigravity-usage:install`, a launchd job on macOS or a systemd timer on Linux) saves only the numbers from `agy usage --json` to the usage folder every 5 minutes. The Antigravity card shows 5h and Week bars for the model group closest to each limit, both groups on hover, and greys out numbers older than 30 minutes. No new Docker mount.
+
 ## Open
 
 - **Antigravity follow-ups:**
+  - Usage helper on Linux: the systemd timer and `agy` finding its sign-in from a background job are covered by tests but not yet tried on a real Linux host.
+  - Usage file in Docker: the file is owner-only (600), like the other usage files, so the container reads it only when the host user's id matches the container's. Same limit as the existing usage bars.
+  - Usage card: the short group tag shows only the first word of a group's name; the full name is in the hover.
+  - Usage log: `~/.habblaud/logs/antigravity-usage.log` grows by one line per failed run and is never trimmed.
   - Terminal view, conversation playback and deliveries: they need a reader for Antigravity's binary format instead of text lines.
   - Nesting under Codex and Copilot sessions: those sources don't track their shell commands yet. The same matching could then link Copilot and Codex runs to their parent too.
   - Token counts: step records carry numbers that may be usage, but what they count isn't confirmed.

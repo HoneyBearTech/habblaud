@@ -1,5 +1,25 @@
 # Decisions log
 
+## 2026-12-03: Antigravity usage bars ([PR #19](https://github.com/HoneyBearTech/habblaud/pull/19))
+
+**A host helper fetches the numbers; Habblaud only reads a file.** `agy usage --json` (version 1.5.22 and later) needs the user's sign-in and the network, and Habblaud must stay read-only with no network calls or credentials. So an opt-in helper on the host runs it every 5 minutes and writes `antigravity-usage.json` to the usage folder, the same way the existing usage bars get their numbers. Docker already mounts that folder, so nothing new is mounted. Rejected: the server or container running `agy` (sign-in and network inside Habblaud); triggering it from another tool's hooks (bars would freeze whenever no session is open); a README-only cron line (no install, status or uninstall, and failures go unseen).
+
+**The file keeps only the numbers.** Per group: its name, and per limit the id, window, fraction left and reset time. No folder, account name, `agy` text or error output is stored or printed. Output over 64 KB, more than 8 groups or 8 limits, or names over 100 characters is refused. The helper only reports "needs signing in" when `agy` failed and its error says so.
+
+**Which account gets it.** `agy usage` is per signed-in user, not per folder. The numbers go to the only Antigravity account, or with several, the one in the standard folder; otherwise none.
+
+**Unused limits and resets.** A limit that hasn't been used comes with a 1970 reset time: it shows 0% with no reset time instead of "just renewed". A passed reset drops that window until the next reading, as for the existing bars. When every window has reset, the card stays "outdated" with its age instead of falling back to "turn on the helper".
+
+**Two bars on the card, both groups on hover.** The top-bar cards have a fixed height with room for two bars, so each bar shows the group closest to that limit (the one that will stop work first). Rejected: four bars (would not fit the fixed top bar on any screen size).
+
+**The background job.** macOS: a launchd agent with `StartInterval` 300 and `RunAtLoad`. Linux: a one-shot systemd user service and a timer (`OnActiveSec=1min`, `OnUnitActiveSec=5min`), with `loginctl enable-linger` for logged-out runs. Both get absolute `agy` and Node paths, `HOME`, a `PATH` with their folders and `HABBLAUD_USAGE_DIR` if set. Paths with control characters are refused. Uninstall and status use the folder saved in the job, not the current shell's. The existing remote-access installer was not changed.
+
+**Review findings.**
+- Fixed in the review round: control characters in job paths (both security reviews), a guessable temp-file name (both), log folder and file modes, uninstall/status using the wrong folder, timer start, the first run's environment, too broad sign-in detection, the card falling back to "no data" after every window reset, and a percent lost when a reset time is unreadable.
+- *Rejected:* when the group closest to a limit passes its reset, the card bar shows the other group's number rather than "—". That number is still current and true, and the hover shows both groups.
+- *Not fixed (nits):* the log is never trimmed; `StandardOutput=append:` needs systemd 240 or newer; uninstall on Linux removes unit files even if `systemctl` fails; a write that fails part-way can leave one owner-only temp file; the install runs the helper alongside the job's own first run.
+- *Checked, not a problem:* the systemd timer firing on install (now `OnActiveSec`); load-related test timeouts seen once when the machine was busy or asleep (the full suite passes on this branch and on `main`).
+
 ## 2026-12-02: Antigravity CLI source ([PR #17](https://github.com/HoneyBearTech/habblaud/pull/17))
 
 **Read copies, never the files in place.** Antigravity's conversation databases use SQLite's write-ahead log. Opening one in place, even read-only, created `-wal` and `-shm` side files next to it (seen while checking the format). The reader copies the `.db` and its `-wal` into a private 0700 temp folder, reads the copy and deletes it. Files over 48 MB are skipped (Docker's `/tmp` is a 64 MB tmpfs), only the first prompt and the latest 400 steps are read, and a failed read is not retried until the files change. Rejected: the summaries database and `last_conversations.json` (each conversation already holds its working folder, and single-file Docker mounts miss later `-wal` files); the `sqlite3` CLI (not in the Docker image).

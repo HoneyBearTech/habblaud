@@ -17,6 +17,7 @@ npm run build && npm start   # production: serves dist/client
 | Subagents (including those of workflows) | `<config>/projects/<cwd>/<sessionId>/subagents/**/agent-*.jsonl` + `.meta.json` |
 | Account (email, organization) and usage cache | `~/.claude.json` (default account) or `<config>/.claude.json` — only those fields |
 | Live usage (5h and weekly) | `~/.habblaud/usage/<account>.json`, written by the Habblaud mod (`npm run mod:install`) or by `scripts/statusline-tap.mjs` (`npm run usage:install`) |
+| Antigravity usage (5h and weekly, opt-in) | `~/.habblaud/usage/antigravity-usage.json`, written on the host by `scripts/antigravity-usage.mjs` (`npm run antigravity-usage:install`) |
 | Account shortcut (`c`, `d`...) | `alias x='... claude ...'` lines in `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` |
 
 **Forks** (subagents that inherit the parent's context): the transcript starts with a `fork-context-ref` line, the
@@ -494,14 +495,37 @@ Antigravity CLI source (`sources/antigravity/`), registered after Copilot in `So
   folder and times (read through the same copies, with cache by size and change time, reusing the source's state).
   `resolve` never gives a file (404 "the conversation view is not available for Antigravity"), so there is no playback
   and the deliveries skip these sessions.
-- **Not available:** tokens and cost, 5 h/weekly usage (the card says the files have no usage-limit data), the terminal
+- **Usage (opt-in)** (`accounts/antigravity-usage.ts`): with the usage folder given (`usageDir`, the same
+  `HABBLAUD_USAGE_DIR`), the source checks `<usageDir>/antigravity-usage.json` every 5 s (`USAGE_READ_MS`) and re-parses
+  it only when its size or change time moved (over 64 KB or broken: ignored, the last numbers stay and turn `stale`;
+  file gone: the `antigravity` usage is cleared). The file is written on the host by `scripts/antigravity-usage.mjs`
+  (from `agy usage --json`, every 5 minutes, via `npm run antigravity-usage:install`); the server never runs `agy`.
+  It becomes `AccountUsage` with `source: 'antigravity'` and `groups` (per model group, `fiveHour`/`sevenDay`; used =
+  100% minus `remaining_fraction`; a reset before 2001 — Antigravity sends 1970 for a limit not used yet — becomes 0%
+  with no `resetsAt`). `rollover` drops a group window whose reset passed, and the 30-minute `stale` rule applies. The
+  numbers go to the only Antigravity account or, with several, to the single one in `~/.gemini/antigravity-cli` (also
+  matched by the host `configDir` in Docker); with several and none there, to none. This part needs no `node:sqlite`.
+  The statusline reader skips this file. The timeline keeps `groups`; World never gets usage.
+- **Turning the helper on and off** (`scripts/antigravity-usage-install.ts`, run on the host from the Habblaud folder,
+  as the user signed in to Antigravity): `npm run antigravity-usage:install` (`-- --dry-run` shows the job and writes
+  nothing; `-- --agy <path>` picks the `agy`, default the one in `PATH`, else `~/.local/bin/agy`), then runs the helper
+  once and says whether it worked or `agy` needs signing in; `npm run antigravity-usage:status` (job on or off, age of
+  the last numbers); `npm run antigravity-usage:uninstall` (stops and removes the job and `antigravity-usage.json`).
+  - **Mac:** launchd agent `~/Library/LaunchAgents/com.habblaud.antigravity-usage.plist` (every 5 minutes and at login).
+  - **Linux, also when Habblaud runs in Docker:** `~/.config/systemd/user/habblaud-antigravity-usage.service` (oneshot)
+    and `.timer` (every 5 minutes), on the host and never in the container; `loginctl enable-linger $USER` keeps the
+    timer running while logged out. The container sees the file through the `/usage` mount it already has.
+  - Other systems: no job is installed. Failures go to `~/.habblaud/logs/antigravity-usage.log` (one fixed line each).
+- **Not available:** tokens and cost, the terminal
   view (`transcriptPathOf` is always undefined), messages (`messages are not available for Antigravity`), approvals from
   the office. **World:** Antigravity agents and coworkers are left out of the projection (`isWorldProvider`), never
   reported as another tool, and their accounts are left out of the building tokens; the schema and the protocol stay
   the same.
 - **Docker:** `docker:up` mounts only `conversations/` of each folder at `/antigravity/<account>/conversations`,
   read-only (with the same symlink check as Copilot), and passes `HABBLAUD_ANTIGRAVITY_DIRS` and the accounts (host
-  folder in `configDir`). The copies go to the container's `/tmp`.
+  folder in `configDir`). The copies go to the container's `/tmp`. The usage file arrives through the usage folder
+  already mounted at `/usage` (the helper runs on the host, as the user that runs Habblaud; on Linux with
+  `loginctl enable-linger` for runs while logged out); `docker:up` reports the Antigravity usage status at the end.
 
 ## Habblaud World
 
@@ -654,7 +678,7 @@ copy).
 | `HABBLAUD_DEMO` | off | `1` turns on demo mode at startup |
 | `HABBLAUD_IN_DOCKER` | auto (`/.dockerenv`) | `1` = doesn't check PIDs (they are the host's) |
 | `HABBLAUD_ACCOUNTS` | — | JSON with account metadata coming from the host (Docker): `[{id, configDir, mountDir, short, name, email, organization, plan, color, cachedUsage}]`, matched by `id`, `mountDir` or `configDir` |
-| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` (Docker: `/usage`) | folder of the usage captured by the statusline tap or by the Claude Code mod, reread every 5 s |
+| `HABBLAUD_USAGE_DIR` | `~/.habblaud/usage` (Docker: `/usage`) | folder of the usage captured by the statusline tap (and `antigravity-usage.json` of the Antigravity usage helper) or by the Claude Code mod, reread every 5 s |
 | `HABBLAUD_ALLOWED_HOSTS` | — | extra names accepted in `Host`/`Origin` (comma); `localhost`, `*.localhost` and IPs always count |
 | `HABBLAUD_WORLD_URL` | `https://server.habblaud.com` | Habblaud World server: only `https://` or `wss://`, no path; `http://127.0.0.1:*` only in dev mode (refused, World stays off). The building goes up over the WebSocket on the same origin (`/v1/socket`) |
 | `HABBLAUD_WORLD` | on | `0` (`false`, `off`, `no`) turns off Habblaud World: routes 404, nothing in the interface and nothing leaves |
@@ -675,6 +699,9 @@ Two sources, both local files (no credentials and no network calls); the one wit
   saves only those numbers in `~/.habblaud/usage/<account>.json` (matched with the account by `configDir`; otherwise
   by `accountId`). On Claude Code 2.1.287+ the Habblaud mod writes the same file (see below);
 - `cache`: the `cachedUsageUtilization` that Claude Code itself writes when running `/usage`, reread every 60 s.
+
+Antigravity accounts have their own opt-in source (`antigravity`, see [Antigravity](#antigravity)): per model group, from
+the helper's `antigravity-usage.json` in the same folder.
 
 Without either of the two, the account stays `disabled` ("no usage data"). Numbers more than 30 min old show up as
 `stale`. A window whose reset has already passed since the collection is omitted (the interface shows "—") until
@@ -702,7 +729,7 @@ The repository is also a Claude Code plugin marketplace (`.claude-plugin/marketp
 ## Structure
 
 - `config.ts`, `log.ts`, `index.ts` — configuration, short logs (never conversation content) and entry point.
-- `accounts/` — account detection (`detect.ts`, also used by `docker-up`), usage (`usage.ts`), statusline tap (`statusline.ts`), service (`service.ts`).
+- `accounts/` — account detection (`detect.ts`, also used by `docker-up`), usage (`usage.ts`), statusline tap (`statusline.ts`), Antigravity usage file (`antigravity-usage.ts`), service (`service.ts`).
 - `sources/` — session registry, incremental reading (`tail.ts`), transcript parser (activities in `transcript.ts`; terminal conversation in `terminal.ts`; GitHub events in `github.ts`), subagents, the session history (`history.ts`) and the orchestrator (`watcher.ts`).
 - `model/` — office (`office.ts`), rooms/slots (`rooms.ts`), persisted names (`names.ts`).
 - `http/` — edge protections (`guard.ts`), routes (`app.ts`), SSE (`sse.ts`), terminal (`terminal.ts`) and its history (`sessions.ts`), timelapse (`timeline.ts`), My day (`stats.ts`), static files (`static.ts`).
