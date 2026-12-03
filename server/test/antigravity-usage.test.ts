@@ -431,6 +431,22 @@ describe.skipIf(process.platform === 'win32')('antigravity-usage-install: run (f
     expect(lines.join('\n')).toMatch(/loginctl enable-linger someone/);
   });
 
+  it('log folder 700 even when it already existed; the log file is created 600 (an existing one is kept)', () => {
+    const logs = join(home, '.habblaud', 'logs');
+    mkdirSync(logs, { recursive: true, mode: 0o755 });
+    chmodSync(logs, 0o755);
+    expect(run(opts('install'), ctx('linux'))).toBe(0);
+    const log = join(logs, 'antigravity-usage.log');
+    expect(readFileSync(log, 'utf8')).toBe('');
+    if (HAS_POSIX_MODES) {
+      expect(statSync(logs).mode & 0o777).toBe(0o700);
+      expect(statSync(log).mode & 0o777).toBe(0o600);
+    }
+    writeFileSync(log, 'earlier line\n');
+    expect(run(opts('install'), ctx('darwin'))).toBe(0);
+    expect(readFileSync(log, 'utf8')).toBe('earlier line\n');
+  });
+
   it('unsupported system: says so and changes nothing', () => {
     expect(run(opts('install'), ctx('win32'))).toBe(1);
     expect(run(opts('uninstall'), ctx('freebsd'))).toBe(1);

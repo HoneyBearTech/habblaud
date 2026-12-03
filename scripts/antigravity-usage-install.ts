@@ -14,7 +14,7 @@
 // ~/.habblaud/logs/antigravity-usage.log. After installing, the helper runs once and the result is said in one line
 // (never `agy`'s own output). The remote-access job (scripts/remote-setup.ts) is separate and not touched.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -360,7 +360,15 @@ function install(opts: RunOptions, ctx: RunContext): number {
     out(tr('~ would then run the helper once: {0}', [jobArgs(job).join(' ')]));
     return 0;
   }
-  mkdirSync(dirname(job.logFile), { recursive: true, mode: 0o700 });
+  // The log folder is 700 even when it already existed; the log file is created 600 (an existing one is left as is).
+  const logDir = dirname(job.logFile);
+  mkdirSync(logDir, { recursive: true, mode: 0o700 });
+  chmodSync(logDir, 0o700);
+  try {
+    writeFileSync(job.logFile, '', { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
   for (const f of planned) {
     mkdirSync(dirname(f.path), { recursive: true });
     writeFileSync(f.path, f.content, { mode: 0o644 });
