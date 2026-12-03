@@ -19,6 +19,7 @@
 // in) or EXIT_FAILED (anything else: no network, time limit, an `agy` without `usage`, unexpected output). The old file
 // then turns "outdated" in Habblaud after 30 minutes. Plain Node and no dependencies.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -116,17 +117,23 @@ export function usageDirOf(env = process.env, home = env.HOME || homedir()) {
   return d ? resolve(d.replace(/^~(?=\/|$)/, home)) : join(home, '.habblaud', 'usage');
 }
 
-/** Writes atomically (tmp + rename): file 600, folder 700. Returns the file's path. */
+/**
+ * Writes atomically (tmp + rename): file 600, folder 700. The tmp name can't be guessed (pid and random bytes) and is
+ * created new ('wx'): a file or symlink already at that name is never followed nor overwritten. Returns the file's path.
+ */
 export function writeUsageFile(rec, dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, USAGE_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  let created = false;
   try {
-    writeFileSync(tmp, `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `${JSON.stringify(rec)}\n`, { mode: 0o600, flag: 'wx' });
+    created = true;
     chmodSync(tmp, 0o600);
     renameSync(tmp, file);
   } catch (err) {
-    rmSync(tmp, { force: true });
+    // Only removes a tmp file this call created (never something that was already there).
+    if (created) rmSync(tmp, { force: true });
     throw err;
   }
   return file;

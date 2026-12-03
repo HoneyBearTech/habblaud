@@ -2,7 +2,7 @@
 // installer (scripts/antigravity-usage-install.ts). All with a FAKE HOME and usage folder in temporary folders: nothing
 // touches ~/.habblaud, launchd or systemd.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,6 +30,7 @@ const HELPER = resolve(__dirname, '../../scripts/antigravity-usage.mjs');
 const helper = (await import(pathToFileURL(HELPER).href)) as {
   parseUsageOutput: (text: unknown) => Array<{ name: string; limits: Array<Record<string, unknown>> }> | undefined;
   needsSignIn: (text: string) => boolean;
+  writeUsageFile: (rec: unknown, dir: string) => string;
   fetchUsage: (o: { agy?: string; env?: NodeJS.ProcessEnv; stdinText?: string; now?: () => number; timeoutMs?: number }) => Promise<number>;
   USAGE_FILE: string;
   EXIT_FAILED: number;
@@ -171,6 +172,22 @@ describe('antigravity-usage.mjs: writing the file', { timeout: 20_000 }, () => {
       expect(statSync(file()).mode & 0o777).toBe(0o600);
       expect(statSync(usageDir).mode & 0o777).toBe(0o700);
     }
+  });
+
+  it('the tmp file is new and unguessable: a symlink at the old pid-only name is never followed', () => {
+    if (!HAS_POSIX_MODES) return;
+    mkdirSync(usageDir, { recursive: true, mode: 0o700 });
+    const victim = join(tmp.dir, 'victim.txt');
+    writeFileSync(victim, 'untouched');
+    const planted = join(usageDir, `${helper.USAGE_FILE}.${process.pid}.tmp`);
+    symlinkSync(victim, planted);
+    const written = helper.writeUsageFile({ fetchedAt: 1, groups: [] }, usageDir);
+    expect(readFileSync(victim, 'utf8')).toBe('untouched');
+    expect(lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(written, 'utf8'))).toEqual({ fetchedAt: 1, groups: [] });
+    expect(statSync(written).mode & 0o777).toBe(0o600);
+    expect(readdirSync(usageDir).sort()).toEqual([helper.USAGE_FILE, `${helper.USAGE_FILE}.${process.pid}.tmp`].sort());
+    expect(readFileSync(HELPER, 'utf8')).toMatch(/randomBytes\(\d+\)[\s\S]*flag: 'wx'/);
   });
 
   it('on bad output writes nothing and keeps the old file', async () => {
