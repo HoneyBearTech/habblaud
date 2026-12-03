@@ -141,9 +141,12 @@ describe('antigravity-usage.mjs: what is kept', () => {
     expect(helper.parseUsageOutput(sample({ extra: { padding: 'x'.repeat(64 * 1024) } }))).toBeUndefined();
   });
 
-  it('recognizes a sign-in message without keeping it', () => {
+  it('recognizes a sign-in message ("sign in" / "signed in", any case) without keeping it', () => {
     expect(helper.needsSignIn('Error: please sign in to continue')).toBe(true);
-    expect(helper.needsSignIn('You are not logged in.')).toBe(true);
+    expect(helper.needsSignIn('You are not Signed In.')).toBe(true);
+    expect(helper.needsSignIn('SIGN-IN required')).toBe(true);
+    expect(helper.needsSignIn('You are not logged in.')).toBe(false);
+    expect(helper.needsSignIn('please log in')).toBe(false);
     expect(helper.needsSignIn('dial tcp: no such host')).toBe(false);
   });
 });
@@ -228,6 +231,15 @@ describe('antigravity-usage.mjs: writing the file', { timeout: 20_000 }, () => {
       expect(r.stderr).toBe(`${helper.SIGN_IN_LINE}\n`);
       expect(r.stderr).not.toMatch(/abc123/);
       expect(existsSync(file())).toBe(false);
+    });
+
+    it('"needs signing in" only when agy exited with an error and said "sign in"; otherwise the generic failure', () => {
+      for (const script of ['echo "you are signed in as someone" >&2\necho "{not json"', 'echo "please log in" >&2\nexit 1', 'echo "sign in" \nexit 1']) {
+        const r = runHelper(['--agy', fakeAgy(script)]);
+        expect(r.status, script).toBe(helper.EXIT_FAILED);
+        expect(r.stderr).toBe(`${helper.FAILED_LINE}\n`);
+      }
+      expect(runHelper(['--agy', fakeAgy('echo "Not Signed In" >&2\nexit 4')]).status).toBe(helper.EXIT_SIGN_IN);
     });
 
     it('any other failure: another exit code and one fixed line; nothing written', () => {

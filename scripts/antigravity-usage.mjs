@@ -8,7 +8,7 @@
 //   node scripts/antigravity-usage.mjs --stdin < sample.json   # reads that output from stdin instead (tests)
 //
 // 1. runs `agy usage --json` directly (no shell). What `agy` writes to its error stream is never printed nor saved:
-//    it is only checked for a sign-in message;
+//    it is only checked for a sign-in message ("sign in" / "signed in"), and only when `agy` exited with an error;
 // 2. accepts the output only with "status": "SUCCESS" for the `usage` command, and keeps ONLY, per model group, the
 //    group name and each limit's id, window (5h or weekly), fraction left and reset time. Everything else is dropped:
 //    the file records no folder and no account name. Every value is checked; output over 64 KB, with more than 8
@@ -139,9 +139,9 @@ export function writeUsageFile(rec, dir) {
   return file;
 }
 
-/** Does what `agy` printed say it needs signing in? (Only looked at, never printed.) */
+/** Does what `agy` printed say it needs signing in ("sign in", "signed in", any case)? (Only looked at, never printed.) */
 export function needsSignIn(text) {
-  return typeof text === 'string' && /\b(sign(ed)?[\s-]?in|log(ged)?[\s-]?in|not authenticated|unauthenticated)\b/i.test(text);
+  return typeof text === 'string' && /\bsign(ed)?[\s-]?in\b/i.test(text);
 }
 
 /**
@@ -222,15 +222,18 @@ export async function fetchUsage({ agy = 'agy', env = process.env, stdinText, no
   try {
     let stdout;
     let stderr = '';
+    let code = 0;
     if (stdinText !== undefined) stdout = stdinText;
     else {
       const r = await runAgy(agy, env, timeoutMs);
       if (r.failed) return EXIT_FAILED;
       stdout = r.stdout;
       stderr = r.stderr;
+      code = r.code;
     }
     const groups = stdout === undefined ? undefined : parseUsageOutput(stdout);
-    if (!groups) return needsSignIn(stderr) || (stdout !== undefined && stdout.length <= MAX_INPUT_BYTES && !/"status"\s*:\s*"SUCCESS"/.test(stdout) && needsSignIn(stdout)) ? EXIT_SIGN_IN : EXIT_FAILED;
+    // "Needs signing in" only when agy failed (exit code not 0) AND its error text says so; anything else is a failure.
+    if (!groups) return typeof code === 'number' && code !== 0 && needsSignIn(stderr) ? EXIT_SIGN_IN : EXIT_FAILED;
     writeUsageFile(usageRecord(groups, now()), usageDirOf(env));
     return 0;
   } catch {
