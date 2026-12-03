@@ -325,6 +325,16 @@ function usageFile(env: NodeJS.ProcessEnv, home: string): string {
   return join(usageDirOf(env, home), USAGE_FILE);
 }
 
+/** Extra environment a background job gets (launchd/systemd), passed on to the first run when the installer has it. */
+const FIRST_RUN_ENV = ['USER', 'TMPDIR', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
+
+/** Environment of the installer's first run: the job's, plus the extra variables above that this shell has. */
+export function firstRunEnv(job: Job, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const k of FIRST_RUN_ENV) if (env[k]) out[k] = env[k];
+  return { ...out, ...Object.fromEntries(jobEnv(job)) };
+}
+
 function logFileOf(home: string): string {
   return join(home, '.habblaud', 'logs', 'antigravity-usage.log');
 }
@@ -382,7 +392,7 @@ function install(opts: RunOptions, ctx: RunContext): number {
     }
   }
   out(platform === 'darwin' ? tr('✓ launchd job {0} on: runs every 5 minutes and at login.', [JOB_LABEL]) : tr('✓ systemd timer {0}.timer on: runs every 5 minutes.', [UNIT_NAME]));
-  const r = ctx.exec(job.node, jobArgs(job).slice(1), { ...Object.fromEntries(jobEnv(job)) });
+  const r = ctx.exec(job.node, jobArgs(job).slice(1), firstRunEnv(job, env));
   out(helperResult(r.status));
   if (platform === 'linux') out(tr('  To keep it running while you are logged out: loginctl enable-linger {0}', [ctx.user]));
   out(tr('  Usage written to {0}. Log: {1}. To undo: npm run antigravity-usage:uninstall', [tildify(usageFile(env, home), home), tildify(job.logFile, home)]));

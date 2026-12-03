@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   findAgy,
+  firstRunEnv,
   helperResult,
   jobCommands,
   jobEnv,
@@ -326,6 +327,21 @@ describe('antigravity-usage-install: job files', () => {
     expect(systemdArg('/a "b"/50%/$HOME\\x')).toBe('"/a \\"b\\"/50%%/$$HOME\\\\x"');
   });
 
+  it('the first run gets the job environment plus USER, TMPDIR, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS when set', () => {
+    const env = { USER: 'someone', TMPDIR: '/tmp/x', XDG_RUNTIME_DIR: '/run/user/1000', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus', HOME: '/elsewhere', SECRET_TOKEN: 'nope', PATH: '/whatever' };
+    const e = firstRunEnv({ ...JOB, usageDir: '/data/usage' }, env);
+    expect(e).toEqual({
+      USER: 'someone',
+      TMPDIR: '/tmp/x',
+      XDG_RUNTIME_DIR: '/run/user/1000',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+      HOME: '/Users/someone',
+      PATH: '/Users/someone/.local/bin:/opt/node 22/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+      HABBLAUD_USAGE_DIR: '/data/usage',
+    });
+    expect(Object.keys(firstRunEnv(JOB, { PATH: '/x' })).sort()).toEqual(['HOME', 'PATH']);
+  });
+
   it('files and commands per system; none on others', () => {
     expect(jobFiles('darwin', '/h')?.map((f) => f.path)).toEqual(['/h/Library/LaunchAgents/com.habblaud.antigravity-usage.plist']);
     expect(jobFiles('linux', '/h')?.map((f) => f.path)).toEqual(['/h/.config/systemd/user/habblaud-antigravity-usage.service', '/h/.config/systemd/user/habblaud-antigravity-usage.timer']);
@@ -445,6 +461,12 @@ describe.skipIf(process.platform === 'win32')('antigravity-usage-install: run (f
     writeFileSync(log, 'earlier line\n');
     expect(run(opts('install'), ctx('darwin'))).toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('earlier line\n');
+  });
+
+  it('the first run passes on USER, TMPDIR, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the installer', () => {
+    expect(run(opts('install'), ctx('linux', { PATH: '/usr/bin', USER: 'someone', XDG_RUNTIME_DIR: '/run/user/1000', OTHER: 'x' }))).toBe(0);
+    const first = calls.find((c) => c.cmd === process.execPath)!;
+    expect(first.env).toEqual({ USER: 'someone', XDG_RUNTIME_DIR: '/run/user/1000', HOME: home, PATH: expect.any(String) });
   });
 
   it('unsupported system: says so and changes nothing', () => {
