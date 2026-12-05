@@ -11,7 +11,7 @@
 # ---------------------------------------------------------------------------------------------
 # The base image is pinned by digest (the same in both stages), so the build is reproducible; Renovate
 # (renovate.json) changes the tag and the digest together when a new version comes out.
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS builder
+FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS builder
 WORKDIR /app
 
 # Dependencies first: the layer stays cached as long as the lockfile doesn't change.
@@ -25,7 +25,7 @@ RUN npm run build
 # Stage 2: lean runtime. The server has no runtime dependencies (only node:* modules),
 # so dist/ and package.json (name, version and "type": "module") are enough.
 # ---------------------------------------------------------------------------------------------
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS runtime
+FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS runtime
 
 # HABBLAUD_USAGE_DIR: where docker-up mounts (read-only) the usage captured by the statusline tap and the Antigravity
 # usage helper (antigravity-usage.json, written on the host by npm run antigravity-usage:install).
