@@ -20,10 +20,9 @@ interface HookModule {
   parseOptions(argv: string[], env: NodeJS.ProcessEnv): { port: number; timeoutMs: number };
   requestBody(input: Record<string, unknown>, timeoutMs: number): Record<string, unknown>;
   trimInput(v: unknown, max?: number): unknown;
-  cutText(s: string, max: number): string;
   decisionOutput(result: unknown, input: unknown): unknown;
 }
-const { cutText, decisionOutput, parseOptions, requestBody, trimInput } = (await import(pathToFileURL(HOOK).href)) as HookModule;
+const { decisionOutput, parseOptions, requestBody, trimInput } = (await import(pathToFileURL(HOOK).href)) as HookModule;
 
 /**
  * tool_input of an AskUserQuestion. The texts that come back in `answers` are the ORIGINALS (the office only sees
@@ -202,30 +201,15 @@ describe('permission-hook.mjs (functions)', () => {
   });
 
   it('requestBody: only what Habblaud uses, with truncated texts', () => {
-    const body = requestBody(hookJson({ agent_id: 'a1', agent_type: 'Explore', tool_input: { content: 'x '.repeat(10_000) } }), 60_000);
+    const body = requestBody(hookJson({ agent_id: 'a1', agent_type: 'Explore', tool_input: { content: 'x'.repeat(20_000) } }), 60_000);
     expect(Object.keys(body).sort()).toEqual(['agent_id', 'agent_type', 'cwd', 'permission_suggestions', 'session_id', 'timeout_ms', 'tool_input', 'tool_name']);
-    // Cut at the last blank before 8000 characters.
-    expect((body.tool_input as { content: string }).content.length).toBe(7_999);
-    expect(trimInput({ a: [{ b: 'y z'.repeat(3_000) }] })).toEqual({ a: [{ b: 'y z'.repeat(3_000).slice(0, 7_999) }] });
+    expect((body.tool_input as { content: string }).content.length).toBe(8_000);
+    expect(trimInput({ a: [{ b: 'y'.repeat(9_000) }] })).toEqual({ a: [{ b: 'y'.repeat(8_000) }] });
     // Many edits at once: cuts shorter to fit the server's limit.
-    const edits = Array.from({ length: 60 }, () => ({ old_string: 'o '.repeat(5_000), new_string: 'n '.repeat(5_000) }));
+    const edits = Array.from({ length: 60 }, () => ({ old_string: 'o'.repeat(10_000), new_string: 'n'.repeat(10_000) }));
     const big = requestBody(hookJson({ tool_name: 'MultiEdit', tool_input: { file_path: '/a.ts', edits } }), 60_000);
     expect(JSON.stringify(big).length).toBeLessThan(200_000);
-    expect((big.tool_input as { edits: Array<{ old_string: string }> }).edits[0].old_string.length).toBe(999);
-  });
-
-  it('cutText: cuts at the last blank before the limit, so a secret is never sent cut in half', () => {
-    expect(cutText('short', 10)).toBe('short');
-    expect(cutText('one two three', 7)).toBe('one two');
-    expect(cutText('one two three', 8)).toBe('one two');
-    // No blank before the limit: the unbroken run may be a secret, it goes as ***.
-    expect(cutText('y'.repeat(9_000), 8_000)).toBe('***');
-    expect(trimInput({ b: `https://user:${'p'.repeat(9_000)}@host` })).toEqual({ b: '***' });
-    const tok = `ghp_${'A'.repeat(36)}`;
-    const body = requestBody(hookJson({ tool_input: { command: `${'w '.repeat(3_990)}${tok} tail` } }), 60_000);
-    const command = (body.tool_input as { command: string }).command;
-    expect(command).toBe('w '.repeat(3_990).trimEnd());
-    expect(command).not.toContain('ghp_');
+    expect((big.tool_input as { edits: Array<{ old_string: string }> }).edits[0].old_string.length).toBe(1_000);
   });
 
   it('decisionOutput: allow/deny in the hook format; the rest = no decision', () => {

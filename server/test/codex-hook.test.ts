@@ -24,7 +24,6 @@ interface HookModule {
   eventBody(input: Record<string, unknown>, account: string, codexHome: string): Record<string, unknown>;
   permissionBody(input: Record<string, unknown>, account: string, codexHome: string, timeoutMs: number): Record<string, unknown>;
   decisionOutput(result: unknown): unknown;
-  cutText(s: string, max: number): string;
 }
 const hook = (await import(pathToFileURL(HOOK).href)) as HookModule;
 
@@ -144,12 +143,11 @@ describe('Codex hook.mjs (process)', () => {
   it('huge texts (command output in PostToolUse) go truncated, fitting in the server limit', async () => {
     srv = await servePermissions({ codex: true, codexLive: live });
     writeConfig({ port: srv.port });
-    const big = codexEvent('PostToolUse', { tool_name: 'Bash', tool_use_id: 'c', tool_input: { command: 'cat x' }, tool_response: { output: 'x '.repeat(300_000) } });
+    const big = codexEvent('PostToolUse', { tool_name: 'Bash', tool_use_id: 'c', tool_input: { command: 'cat x' }, tool_response: { output: 'x'.repeat(600_000) } });
     const r = await runHook(JSON.stringify(big), { CODEX_HOME: codexHome });
     expect(r).toMatchObject({ code: 0, stdout: '' });
     expect(live.calls).toHaveLength(1);
-    // Cut at the last blank before 8000 characters.
-    expect((live.calls[0].input.tool_response as { output: string }).output.length).toBe(7_999);
+    expect((live.calls[0].input.tool_response as { output: string }).output.length).toBe(8_000);
   });
 
   it('PermissionRequest approved in Habblaud: sends the event, logs and prints allow (only that)', async () => {
@@ -252,12 +250,7 @@ describe('Codex hook.mjs (functions)', () => {
     const body = hook.permissionBody(permission({ agent_id: 'child', agent_type: 'worker', tool_input: { command: 'y'.repeat(20_000) } }), '.codex', '/u/.codex', 25_000);
     expect(Object.keys(body).sort()).toEqual(['account', 'agent_id', 'agent_type', 'codexHome', 'cwd', 'provider', 'session_id', 'timeout_ms', 'tool_input', 'tool_name', 'turn_id']);
     expect(body).toMatchObject({ provider: 'codex', account: '.codex', codexHome: '/u/.codex', session_id: CODEX_THREAD, tool_name: 'Bash', timeout_ms: 25_000 });
-    // An unbroken run over the limit may be a secret: it goes as ***.
-    expect((body.tool_input as { command: string }).command).toBe('***');
-    const tok = `ghp_${'A'.repeat(36)}`;
-    const cut = hook.permissionBody(permission({ tool_input: { command: `${'w '.repeat(3_990)}${tok} tail` } }), '.codex', '/u/.codex', 25_000);
-    expect((cut.tool_input as { command: string }).command).toBe('w '.repeat(3_990).trimEnd());
-    expect(hook.cutText('one two three', 8)).toBe('one two');
+    expect((body.tool_input as { command: string }).command.length).toBe(8_000);
     expect(JSON.stringify(hook.eventBody(codexEvent('Stop'), '.codex', '/u/.codex'))).toContain('"hook_event_name":"Stop"');
   });
 
