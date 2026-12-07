@@ -212,6 +212,12 @@ describe('permission-hook.mjs (functions)', () => {
     expect((big.tool_input as { edits: Array<{ old_string: string }> }).edits[0].old_string.length).toBe(1_000);
   });
 
+  it('requestBody: a long command is sent as its exact first characters (the card must match the transcript)', () => {
+    const command = `printf '%s' ${'a'.repeat(10_000)}`;
+    const body = requestBody(hookJson({ tool_input: { command } }), 60_000);
+    expect((body.tool_input as { command: string }).command).toBe(command.slice(0, 8_000));
+  });
+
   it('decisionOutput: allow/deny in the hook format; the rest = no decision', () => {
     expect(decisionOutput({ status: 'decided', behavior: 'allow', suggestion: 5 }, hookJson())).toEqual({
       hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
