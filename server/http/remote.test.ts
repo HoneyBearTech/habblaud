@@ -175,6 +175,19 @@ describe('RemoteSessions', () => {
       expect(open().verify(fresh)).toBe(true);
     });
 
+    it('a cut-off in the future keeps the saved sign-outs (clock moved backwards)', () => {
+      const sessions = open();
+      const ended = sessions.issue().token;
+      sessions.revoke(ended);
+      const entry = saved();
+      writeFileSync(file, JSON.stringify({ notBefore: start + 60_000, ...entry }));
+      now -= 1000; // the clock went back to before the sign-in, so the cut-off alone would let it through
+      const restarted = open();
+      expect(restarted.verify(ended)).toBe(false);
+      expect(restarted.verify(restarted.issue().token)).toBe(true);
+      expect(saved()).toEqual({ ...entry, notBefore: now });
+    });
+
     it('a file that cannot be read also counts as damaged', () => {
       const warn = vi.spyOn(log, 'warn');
       const earlier = open().issue().token;

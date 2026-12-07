@@ -192,15 +192,16 @@ export class RemoteSessions {
       const data: unknown = JSON.parse(readFileSync(this.revokedFile, 'utf8'));
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(tr('unexpected format'));
       const { notBefore, ...ended } = data as Record<string, unknown>;
-      if (notBefore !== undefined) {
-        // A cut-off later than now was never saved by us, and would lock everyone out.
-        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error(tr('unexpected format'));
-        if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
-      }
       for (const [sig, exp] of Object.entries(ended)) {
         // A damaged entry would bring that signed-out session back.
         if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || typeof exp !== 'number' || !Number.isFinite(exp)) throw new Error(tr('unexpected format'));
         if (exp > now) this.revoked.set(sig, exp);
+      }
+      // Checked after the sign-outs are loaded, so that a bad cut-off doesn't lose them.
+      if (notBefore !== undefined) {
+        // A cut-off later than now (damage, or the clock moved back) would lock everyone out.
+        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error(tr('unexpected format'));
+        if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
