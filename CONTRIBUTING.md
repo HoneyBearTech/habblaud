@@ -62,4 +62,4 @@ Use the path of the changed plugin (`mod/habblaud-permissoes` or `mod/habblaud-m
   [`shared/world/README.md`](shared/world/README.md) first.
 - Do not include personal data, credentials or private session content in screenshots, examples or logs.
 
-If something is not clear, ask in the related issue before going in a direction that could change the project's behavior.
+If something is not clear, ask in your draft pull request before going in a direction that could change the project's behavior.
