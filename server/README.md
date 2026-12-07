@@ -102,8 +102,9 @@ of up to 200 (including the beginning of long transcripts, read in the backgroun
 
 Edge (`http/guard.ts`, applies to API, static files and Vite): `Host` must be `localhost`/`*.localhost`, an IP
 or a name from `HABBLAUD_ALLOWED_HOSTS` (against DNS rebinding) → otherwise 403; `POST` on `/api/*` requires
-`Content-Type: application/json` (415) and an `Origin` of the same origin or local (403), against CSRF. JSON responses
-go out with `nosniff` and `Cross-Origin-Resource-Policy: same-origin`, without CORS.
+`Content-Type: application/json` (415) and, when there is an `Origin`, one with the same host and port as `Host` or a
+name from `HABBLAUD_ALLOWED_HOSTS` (403), against CSRF; another port of `localhost`/loopback only passes in dev mode.
+JSON responses go out with `nosniff` and `Cross-Origin-Resource-Policy: same-origin`, without CORS.
 
 ## New version
 
@@ -263,7 +264,7 @@ or none valid) is not diverted (`unsupported-tool`).
 - decisions not fetched are kept for 30 s; demo requests (`demo:perm-…`) go to the simulator.
 
 The routes (`permissions/http.ts`) follow the terminal's lock: without `ServerConfig.terminal` → 403 on
-all of them; a `Host` that is not local → 403. The guard already requires JSON and a local `Origin` on `POST`s. Errors:
+all of them; a `Host` that is not local → 403. The guard already requires JSON and the page's own `Origin` on `POST`s. Errors:
 400 (invalid body, suggestion or answer), 404 (request unknown, already delivered or expired), 405, 409 (already
 answered).
 

@@ -438,7 +438,7 @@ if (config.dev) {
 }
 
 // Host/Origin/Content-Type: blocks DNS rebinding and CSRF before any route (including Vite).
-const guard = createRequestGuard({ allowedHosts: config.allowedHosts });
+const guard = createRequestGuard({ allowedHosts: config.allowedHosts, looseLoopbackOrigin: config.dev });
 
 server.on('request', (req, res) => {
   const url = parseUrl(req);

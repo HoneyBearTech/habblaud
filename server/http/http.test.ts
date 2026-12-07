@@ -1,4 +1,4 @@
-import http from 'node:http';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -206,7 +206,7 @@ describe('HTTP API', () => {
     expect((await raw(env.base, '/api/health', { headers: { Host: `habblaud.lan:${port}` } })).status).toBe(200);
   });
 
-  it('CSRF: POST requires JSON and a local origin', async () => {
+  it('CSRF: POST requires JSON and the page\'s own origin', async () => {
     const demoOn = JSON.stringify({ enabled: true });
     // Form/"simple" fetch from another site: text/plain, no preflight.
     const plain = await fetch(`${env.base}/api/demo`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: demoOn });
@@ -217,6 +217,9 @@ describe('HTTP API', () => {
     expect(cross.status).toBe(403);
     expect((await snapshotOf(env.base)).meta.demo).toBe(false);
     const port = new URL(env.base).port;
+    const otherPort = await raw(env.base, '/api/demo', { method: 'POST', headers: { ...JSON_HEADERS, Host: 'localhost:4747', Origin: 'http://localhost:8080' }, body: demoOn });
+    expect(otherPort.status).toBe(403);
+    expect((await snapshotOf(env.base)).meta.demo).toBe(false);
     const same = await raw(env.base, '/api/demo', { method: 'POST', headers: { ...JSON_HEADERS, Host: `localhost:${port}`, Origin: `http://localhost:${port}` }, body: demoOn });
     expect(same.status).toBe(200);
   });
@@ -424,6 +427,16 @@ describe('Host/Origin guard', () => {
     expect(hostnameOf('[::1]junk')).toBeUndefined();
   });
 
+  it('createRequestGuard: another localhost port is refused, and passes with looseLoopbackOrigin', () => {
+    const refused = (looseLoopbackOrigin?: boolean) => {
+      const req = { method: 'POST', url: '/api/demo', headers: { host: 'localhost:4747', origin: 'http://localhost:8080', 'content-type': 'application/json' } };
+      const res = { writeHead: () => res, end: () => res };
+      return createRequestGuard({ looseLoopbackOrigin })(req as unknown as IncomingMessage, res as unknown as ServerResponse);
+    };
+    expect(refused()).toBe(true);
+    expect(refused(true)).toBe(false);
+  });
+
   it('Host: IPs, localhost and allowed ones yes; outside domains no', () => {
     expect(hostAllowed(undefined, allowed)).toBe(true);
     for (const h of ['localhost:4747', 'app.localhost', '127.0.0.1:4747', '[::1]:1', '10.0.0.5:4747', 'my-mac.local:4747']) expect(hostAllowed(h, allowed)).toBe(true);
@@ -437,10 +450,15 @@ describe('Host/Origin guard', () => {
     }
   });
 
-  it('Origin: missing, same origin or local', () => {
+  it('Origin: missing, same origin or HABBLAUD_ALLOWED_HOSTS; another localhost port only in dev', () => {
     expect(originAllowed(undefined, 'localhost:4747', allowed)).toBe(true);
     expect(originAllowed('http://localhost:4747', 'localhost:4747', allowed)).toBe(true);
-    expect(originAllowed('http://localhost:5173', '127.0.0.1:4747', allowed)).toBe(true); // Vite dev with proxy
+    expect(originAllowed('http://localhost:5173', '127.0.0.1:4747', allowed)).toBe(false); // another local port
+    expect(originAllowed('http://localhost:5173', '127.0.0.1:4747', allowed, true)).toBe(true); // dev mode
+    expect(originAllowed('http://localhost:8080', 'localhost:4747', allowed)).toBe(false);
+    expect(originAllowed('http://localhost:8080', 'localhost:4747', allowed, true)).toBe(true);
+    expect(originAllowed('http://habblaud.lan:9999', 'localhost:4747', allowed)).toBe(true); // allowed name: port ignored
+    expect(originAllowed('http://attacker.example', 'localhost:4747', allowed, true)).toBe(false);
     expect(originAllowed('http://192.168.0.10:4747', '192.168.0.10:4747', allowed)).toBe(true);
     expect(originAllowed('http://attacker.example', 'localhost:4747', allowed)).toBe(false);
     expect(originAllowed('http://1.2.3.4', 'localhost:4747', allowed)).toBe(false);

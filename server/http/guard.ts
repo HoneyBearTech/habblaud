@@ -6,7 +6,8 @@
 //    (or `*.localhost`) or a name allowed in HABBLAUD_ALLOWED_HOSTS.
 // 2) CSRF: requests that change state (POST) require `Content-Type: application/json` — which a
 //    form or a "simple" fetch from another site cannot send without a CORS preflight, which
-//    this server never authorizes — and, when there is an `Origin`, it has to be same-origin or local.
+//    this server never authorizes — and, when there is an `Origin`, it has to be the same origin as the Host
+//    or a name from HABBLAUD_ALLOWED_HOSTS (another port of localhost only passes in dev mode).
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { tr } from '../../shared/i18n';
@@ -69,10 +70,11 @@ export function hostAllowed(host: string | undefined, allowed: ReadonlySet<strin
 }
 
 /**
- * Origin accepted for requests that change state: absent (curl, scripts), of the same origin as the
- * request's Host, local (localhost/loopback) or a name from HABBLAUD_ALLOWED_HOSTS.
+ * Origin accepted for requests that change state: absent (curl, scripts, hooks), the same origin as the
+ * request's Host or a name from HABBLAUD_ALLOWED_HOSTS (whatever its port). Another port of
+ * localhost/loopback only passes with `looseLoopback` (dev mode).
  */
-export function originAllowed(origin: string | undefined, host: string | undefined, allowed: ReadonlySet<string>): boolean {
+export function originAllowed(origin: string | undefined, host: string | undefined, allowed: ReadonlySet<string>, looseLoopback = false): boolean {
   if (origin === undefined) return true;
   if (origin === 'null') return false;
   let url: URL;
@@ -84,7 +86,7 @@ export function originAllowed(origin: string | undefined, host: string | undefin
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   if (host !== undefined && url.host.toLowerCase() === host.trim().toLowerCase()) return true;
   const name = hostnameOf(url.host);
-  return !!name && (isLoopbackName(name) || allowed.has(name));
+  return !!name && ((looseLoopback && isLoopbackName(name)) || allowed.has(name));
 }
 
 export function isJsonContentType(value: string | undefined): boolean {
@@ -105,6 +107,8 @@ function reject(res: ServerResponse, status: number, message: string): void {
 export interface GuardOptions {
   /** Extra names accepted in Host/Origin (HABBLAUD_ALLOWED_HOSTS). */
   allowedHosts?: ReadonlySet<string>;
+  /** Accepts an Origin from any loopback port (dev mode only). */
+  looseLoopbackOrigin?: boolean;
 }
 
 /**
@@ -127,7 +131,7 @@ export function createRequestGuard(opts: GuardOptions = {}): (req: IncomingMessa
     const method = req.method ?? 'GET';
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-    if (!originAllowed(origin, host, allowed)) {
+    if (!originAllowed(origin, host, allowed, opts.looseLoopbackOrigin ?? false)) {
       reject(res, 403, tr('Origin not allowed.'));
       return true;
     }
