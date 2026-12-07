@@ -64,6 +64,11 @@ describe('versions', () => {
 });
 
 describe('parseGithubRepo', () => {
+  it('points the update check of this package at the fork', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { repository: unknown };
+    expect(parseGithubRepo(pkg.repository)).toBe('HoneyBearTech/habblaud');
+  });
+
   it('accepts the forms of the repository field', () => {
     expect(parseGithubRepo('marmottajr/habblaud')).toBe(REPO);
     expect(parseGithubRepo('github:marmottajr/habblaud')).toBe(REPO);
