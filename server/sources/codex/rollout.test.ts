@@ -307,3 +307,16 @@ describe('secrets masked before any cut', () => {
     expect(m).toMatchObject({ agentNickname: 'Kepler gh*_***', agentRole: 'explorer gh*_***' });
   });
 });
+
+describe('patchFiles: the scan limit', () => {
+  it('a file line cut through by the 200,000-character limit is dropped, not passed on as a fragment', () => {
+    const head = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', `+${'x'.repeat(199_900)}`].join('\n');
+    const cut = `${head}\n*** Add File: /p/src/${'n'.repeat(200)}.ts\n+y\n*** End Patch`;
+    expect(head.length).toBeLessThan(200_000);
+    expect(cut.length).toBeGreaterThan(200_100);
+    expect(patchFiles(cut)).toEqual([{ path: '/p/src/app.ts', kind: 'update' }]);
+    // A file line that ends before the limit stays.
+    const whole = `${head}\n*** Add File: /p/b.ts\n+${'y'.repeat(1_000)}`;
+    expect(patchFiles(whole).map((f) => f.path)).toEqual(['/p/src/app.ts', '/p/b.ts']);
+  });
+});

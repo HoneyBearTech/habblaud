@@ -8,7 +8,7 @@
 //   types in), not the session's; `chars` may be a password typed at a prompt: the title only says the length and
 //   the text (masked) stays in the detail, which only goes out through GET /api/permissions/:id.
 // Everything masked (maskedCut, before any cut) and cut as in the terminal.
-import { basename, describeTool, maskedCut, truncate } from '../../shared/activity';
+import { basename, describeTool, maskedCut, scanHead, truncate } from '../../shared/activity';
 import type { TerminalInputKind } from '../../shared/types';
 import { TITLE_ARG_MAX, toolView } from '../sources/terminal';
 import { tr } from '../../shared/i18n';
@@ -54,7 +54,7 @@ function relPath(p: string, cwd: string | undefined): string {
 /** Files of an apply_patch patch, in order. */
 export function patchFiles(patch: string | undefined): Array<{ op: 'Add' | 'Update' | 'Delete'; path: string }> {
   if (!patch) return [];
-  return [...patch.slice(0, 200_000).matchAll(PATCH_FILE)].map((m) => ({ op: m[1] as 'Add' | 'Update' | 'Delete', path: m[2].trim() }));
+  return [...scanHead(patch, 200_000).matchAll(PATCH_FILE)].map((m) => ({ op: m[1] as 'Add' | 'Update' | 'Delete', path: m[2].trim() }));
 }
 
 /**

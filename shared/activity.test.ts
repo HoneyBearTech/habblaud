@@ -8,6 +8,7 @@ import {
   looksPortuguese,
   maskedCut,
   maskSecrets,
+  scanHead,
   shellWords,
   SPECIAL,
   splitShell,
@@ -351,6 +352,17 @@ describe('AskUserQuestion in the office', () => {
 
   it('without valid questions, does not create the field', () => {
     expect(describeTool('AskUserQuestion', {}).questions).toBeUndefined();
+  });
+});
+
+describe('scanHead', () => {
+  it('drops a final line or field cut through by the limit', () => {
+    expect(scanHead('short', 10)).toBe('short');
+    expect(scanHead('line one\nline two', 12)).toBe('line one');
+    // The limit right after a whole line keeps it.
+    expect(scanHead('line one\nline two', 8)).toBe('line one');
+    expect(scanHead('one two three', 10)).toBe('one two');
+    expect(scanHead('x'.repeat(20), 10)).toBe('');
   });
 });
 

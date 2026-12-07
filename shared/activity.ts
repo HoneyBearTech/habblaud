@@ -75,6 +75,20 @@ export function maskedCut(text: string, max?: number): string {
   return max === undefined ? masked : truncate(masked, max);
 }
 
+/**
+ * The first `limit` characters of a text that is only scanned (for file names, links, names), without a final line
+ * cut through by the limit: its fragment (half a file name, half a link) would be taken for the whole. With no line
+ * break, it ends at the last blank; with neither, nothing is scanned.
+ */
+export function scanHead(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const line = text.lastIndexOf('\n', limit);
+  if (line >= 0) return text.slice(0, line);
+  let end = limit;
+  while (end > 0 && !BLANK.test(text[end])) end--;
+  return text.slice(0, end);
+}
+
 export function basename(p: string): string {
   const clean = p.replace(/[\\/]+$/, '');
   const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));

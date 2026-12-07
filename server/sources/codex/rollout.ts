@@ -15,7 +15,7 @@
 // added again).
 // Unknown line types are ignored; an invalid line never brings the read down.
 import { fileURLToPath } from 'node:url';
-import { describePrompt, describeTool, maskedCut, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
+import { describePrompt, describeTool, maskedCut, scanHead, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
 import type { GitHubEvent } from '../../../shared/github';
 import type { AccountUsage, Activity, AgentStats, TaskItem, TaskStatus, UsageWindow } from '../../../shared/types';
 import { detectGitHubResult, githubCallOf } from '../github';
@@ -185,7 +185,7 @@ export function commandText(cmd: unknown): string {
 /** Files touched by an apply_patch patch ("*** Add File: x", "*** Update File: y", "*** Delete File: z"). */
 export function patchFiles(patch: string): Array<{ path: string; kind: 'add' | 'update' | 'delete' }> {
   const out: Array<{ path: string; kind: 'add' | 'update' | 'delete' }> = [];
-  for (const m of patch.slice(0, 200_000).matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)) {
+  for (const m of scanHead(patch, 200_000).matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)) {
     out.push({ path: m[2].trim(), kind: m[1].toLowerCase() as 'add' | 'update' | 'delete' });
   }
   return out;

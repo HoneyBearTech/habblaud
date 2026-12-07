@@ -8,7 +8,7 @@
 // - CI in the background: the exit code of the completion notification, when it is gh's own.
 // Only success counts (no party for a command that failed); when in doubt, no event.
 // Pure: the parser (transcript.ts) keeps the calls and emits the 'github' signal.
-import { basename, maskedCut, shellWords } from '../../shared/activity';
+import { basename, maskedCut, scanHead, shellWords } from '../../shared/activity';
 import type { GitHubEvent } from '../../shared/github';
 import { notificationOutcome } from './shells';
 
@@ -457,7 +457,7 @@ export function detectGitHubResult(
 ): GitHubEvent | undefined {
   let text = textOf(r.content);
   if (!text && typeof r.tur.stdout === 'string') text = `${r.tur.stdout}\n${typeof r.tur.stderr === 'string' ? r.tur.stderr : ''}`;
-  text = text.slice(0, 200_000);
+  text = scanHead(text, 200_000);
   const ops = call.ops;
   if (call.tool !== 'Bash') return mcpEvent(call, text, r.isError, r.branch);
 

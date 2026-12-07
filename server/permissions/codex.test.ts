@@ -207,3 +207,11 @@ describe('codexToolView: Codex tool names', () => {
     for (const v of [quoted, lines, long]) expect(JSON.stringify(v)).not.toMatch(/hunter2|ghp_A/);
   });
 });
+
+describe('patchFiles (approval card): the scan limit', () => {
+  it('a file line cut through by the 200,000-character limit is dropped', () => {
+    const head = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', `+${'x'.repeat(199_900)}`].join('\n');
+    const cut = `${head}\n*** Add File: /p/src/${'n'.repeat(200)}.ts\n+y\n*** End Patch`;
+    expect(patchFiles(cut)).toEqual([{ op: 'Update', path: '/p/src/app.ts' }]);
+  });
+});

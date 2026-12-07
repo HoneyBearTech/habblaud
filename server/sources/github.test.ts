@@ -225,6 +225,29 @@ describe('release', () => {
   });
 });
 
+describe('the 200,000-character scan limit', () => {
+  const filler = 'log line\n'.repeat(22_000);
+  /** Output with `field` starting so that the limit falls `keep` characters into it. */
+  const across = (field: string, keep: number) => `${filler}${'x'.repeat(200_000 - filler.length - 1 - keep)} ${field}\n`;
+
+  it('a release link cut through by the limit is dropped, not read as a shorter tag', () => {
+    const url = 'https://github.com/acme/loja/releases/tag/v1.4.0-with-a-long-name';
+    const cut = across(url, url.indexOf('v1.4.0') + 6);
+    expect(cut.slice(0, 200_000).endsWith('/tag/v1.4.0')).toBe(true);
+    expect(bash('gh release create v1.4.0-with-a-long-name', cut)).toBeUndefined();
+    // Whole before the limit: read as usual.
+    expect(bash('gh release create v1.4.0-with-a-long-name', `${filler}${url}\n${'y'.repeat(1_000)}`)).toMatchObject({ kind: 'release', tag: 'v1.4.0-with-a-long-name' });
+  });
+
+  it('a pull request link cut through by the limit is dropped, not read as another number', () => {
+    const url = 'https://github.com/acme/loja/pull/12345';
+    const cut = across(url, url.length - 3);
+    expect(cut.slice(0, 200_000).endsWith('/pull/12')).toBe(true);
+    expect(bash('gh pr create --fill', cut)).toBeUndefined();
+    expect(bash('gh pr create --fill', `${filler}${url}\n`)).toMatchObject({ kind: 'pr_opened', number: 12345 });
+  });
+});
+
 describe('CI names are masked before the 40-character cut', () => {
   const tok = `ghp_${'A'.repeat(36)}`;
   const name = `CI ${'x'.repeat(30)} ${tok}`;
