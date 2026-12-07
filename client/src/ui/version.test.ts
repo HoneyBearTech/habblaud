@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { OfficeSnapshot, UpdateStatus } from '../../../shared/types';
-import { safeGithubUrl, updateStatusLine, versionChipTitle, versionInfo } from './version';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Notice, OfficeSnapshot, UpdateStatus } from '../../../shared/types';
+import type { UiContext } from './context';
+import { safeGithubUrl, UPDATE_SEEN_KEY, UpdateToaster, updateStatusLine, versionChipTitle, versionInfo } from './version';
 
 const NOW = Date.parse('2026-10-08T15:00:00Z');
 const HOUR = 3_600_000;
@@ -66,5 +67,35 @@ describe('versionChipTitle', () => {
       "New Habblaud version: v0.3.0 (you're on v0.2.0). Click to see what's new and how to update.",
     );
     expect(versionChipTitle('0.2.0', ok({ latest: '0.2.0' }), NOW)).toBe("Habblaud v0.2.0. You're on the latest version · checked 2 h ago. Click for details.");
+  });
+});
+
+describe('UpdateToaster', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A page load: a new toaster over the same browser storage; returns the notices it raised. */
+  function load(updates: UpdateStatus): Notice[] {
+    const notices: Notice[] = [];
+    const ctx = { store: { connection: 'open', liveSnapshot: snap('0.1.0', updates) }, now: () => NOW } as unknown as UiContext;
+    const toaster = new UpdateToaster(ctx, (n) => notices.push(n));
+    toaster.render();
+    toaster.render();
+    return notices;
+  }
+
+  it('once per repository and version', () => {
+    const saved = new Map<string, string>([[UPDATE_SEEN_KEY, '1.0.7']]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+    const fork = ok({ repo: 'HoneyBearTech/habblaud', latest: '1.0.7', available: true });
+    expect(load(fork)).toHaveLength(1);
+    expect(saved.get(UPDATE_SEEN_KEY)).toBe('HoneyBearTech/habblaud@1.0.7');
+    expect(load(fork)).toHaveLength(0);
+    expect(load(ok({ latest: '1.0.7', available: true }))).toHaveLength(1);
+  });
+
+  it('without a repository, the version alone', () => {
+    const saved = new Map<string, string>([[UPDATE_SEEN_KEY, '1.0.7']]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+    expect(load(ok({ repo: undefined, latest: '1.0.7', available: true }))).toHaveLength(0);
   });
 });
