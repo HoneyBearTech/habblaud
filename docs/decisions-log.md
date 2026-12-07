@@ -1,5 +1,18 @@
 # Decisions log
 
+## 2026-12-07: Local request security fixes ([PR #25](https://github.com/HoneyBearTech/habblaud/pull/25))
+
+**Same page only for requests that change the office.** The original project's fix (`c7eb086`) refuses state-changing requests from another port of the same computer. Adapted here, the same-origin test compares the lowercased name exactly (a trailing dot is a different name) and the effective port. Other local ports pass only in development mode, which the remote listener shares because both use one guard. Rejected: adding `localhost` to `HABBLAUD_ALLOWED_HOSTS` as the fix for a blocked tool (names there ignore the port, so it would undo the fix).
+
+**The scheme isn't compared, and a Host without a port takes the Origin's default port.** Behind a reverse proxy that ends TLS, the browser's Origin is https while the request reaches Habblaud as plain http, and some proxies forward a bare IP as Host. Comparing schemes, or taking the missing port from the listener, would break those setups, which worked before. The cost: a page on the same name at port 443 passes for a server on port 80. Accepted, since every local port passed before this change.
+
+**A damaged signed-out list fails closed, and remembers it.** Cookies record only their expiry, so "signed in before start-up" means an expiry before start-up plus 30 days. Any damage (unreadable, bad JSON, not an object, a malformed entry, a cut-off that isn't a whole positive number or is in the future) sets the cut-off to now, logs a translated warning without quoting the file (it holds token parts), and saves the cut-off in the same file under `notBefore`, so a later sign-out or restart doesn't forget it. It is dropped after 30 days. A future cut-off keeps the well-formed sign-outs.
+
+**Review findings.**
+- Fixed: missing `notBefore` persistence, non-object JSON and the docs (plan review); the README privacy wording; malformed entries, impossible and future cut-offs, default ports from proxies, untranslated reasons, a future cut-off dropping sign-outs, fractional and negative times, trailing dots (audit, two rounds).
+- *Declined:* deriving a missing Host port from the listener (would break TLS-ending proxies reached by IP); one changelog bullet instead of two (two fixes read more clearly as two bullets).
+- *Left open (roadmap):* a malformed entry stops loading, so later valid sign-outs are dropped on rewrite; this only matters if the clock was also moved backwards.
+
 ## 2026-12-07: First release of this fork, 0.1.0 ([PR #24](https://github.com/HoneyBearTech/habblaud/pull/24))
 
 **Why deployed copies said "New version".** The check asks GitHub for the latest release of the repository in `package.json`'s `repository` field, which still named the original project (it published 1.0.4 to 1.0.7 in early December). Pointing the field at this fork fixes it; a result saved for another repository is already thrown away on start-up. Rejected: turning the check off (it's useful once this fork publishes releases).

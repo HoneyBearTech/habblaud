@@ -12,10 +12,12 @@
 
 - **First release of this fork, 0.1.0** (2026-12-07, [PR #24](https://github.com/HoneyBearTech/habblaud/pull/24)): the new-version check, the project's links and the plugins point at HoneyBearTech/habblaud instead of the original project; version 0.1.0; release notes are never taken from the original project's history; the update pop-up remembers the repository as well as the number. Published as `v0.1.0` with `npm run release` after merge.
 
+- **Local request security fixes** (2026-12-07, [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25)): requests that change the office must come from Habblaud's own page (same name and port) or a name in `HABBLAUD_ALLOWED_HOSTS`, other local ports only in development mode; Host ports must be 1-65535; a damaged signed-out list for remote access fails closed, with its cut-off saved. Adapted from the original project's `c7eb086`, `d4c6c12` and `ca64437`, with extra checks from review.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
-  1. Local request checks: Origin must match the port (upstream `c7eb086`), Host port range (`d4c6c12`), and an unreadable ended-sessions list fails closed (`ca64437`).
+  1. ~~Local request checks~~: done 2026-12-07 in [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25).
   2. Cache fixes: delivery cache byte count (`8a8ed0d`) and sprite cache eviction (`ebd37ae`, `efcc278`).
   3. Remote login brake per client address instead of one shared lockout (`4dac45a`).
   4. Mask secrets before cutting text (`1e070c6`, `cf4f16e`, `973a3b7`, and the matching rollout-reader commits). Its tests name the agent tools, so it waits for the edit guard's Habblaud exception.
@@ -27,6 +29,9 @@
   - When this fork reaches a number the original project also used (0.2.0 to 1.0.3), its new link ref at the bottom of `CHANGELOG.md` must replace the original's.
   - `npm run release` pushes the tag before creating the release; if creating it fails, finish by hand with `gh release create <tag> --verify-tag`.
   - Not yet known whether the Habblaud World server accepts version 0.1.0.
+- **Local request checks, left open:**
+  - A malformed entry in the signed-out list stops loading, so valid entries listed after it are dropped when the file is rewritten. The cut-off covers them unless the clock was also moved backwards. Fix: keep reading the valid entries before saving.
+  - When the Host header has no port, the Origin check assumes the Origin scheme's default port. This keeps reverse proxies that end TLS working (including ones reached by IP), but a page on the same name at port 443 passes for a server on port 80.
 - **Flaky test:** `server/sources/tail.test.ts` "detects a replaced file (rotation) even when larger" fails often, on `main` too.
 
 - **Antigravity follow-ups:**
