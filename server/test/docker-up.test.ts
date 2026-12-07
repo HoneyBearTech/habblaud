@@ -159,6 +159,13 @@ describe('docker-up', () => {
     expect(codexDisabled({ HABBLAUD_CODEX: 'off' })).toBe(true);
     expect(codexDisabled({ HABBLAUD_CODEX: '1' })).toBe(false);
     expect(codexDisabled({})).toBe(false);
+    // From the .env Compose reads, unless the shell sets it (the shell wins, as in Compose, even when empty).
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=0\n')).toBe(true);
+    expect(codexDisabled({}, '# HABBLAUD_CODEX=0\nHABBLAUD_PORT=4848\n')).toBe(false);
+    expect(codexDisabled({}, 'export HABBLAUD_CODEX="off"\n')).toBe(true);
+    expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
+    expect(codexDisabled({ HABBLAUD_CODEX: '' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
+    expect(codexDisabled({ HABBLAUD_CODEX: '0' }, 'HABBLAUD_CODEX=1\n')).toBe(true);
   });
 
   it('Copilot: mounts ONLY session-state/ and the open-sessions-state.json file (read-only), skipping a missing file', () => {

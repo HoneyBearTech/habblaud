@@ -423,9 +423,13 @@ export function codexAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
   });
 }
 
-/** HABBLAUD_CODEX turned off (0, false, off, no) in the environment of whoever runs docker:up. */
-export function codexDisabled(env: NodeJS.ProcessEnv): boolean {
-  const v = env.HABBLAUD_CODEX?.trim();
+/**
+ * HABBLAUD_CODEX turned off (0, false, off, no) for the container: from the environment of whoever runs docker:up or,
+ * when it isn't set there, from this folder's .env (`envFile`), the same precedence as Compose. Off = nothing from
+ * Codex is mounted and the hook key is neither created, changed nor lent.
+ */
+export function codexDisabled(env: NodeJS.ProcessEnv, envFile = ''): boolean {
+  const v = ('HABBLAUD_CODEX' in env ? env.HABBLAUD_CODEX : readEnvValue(envFile, 'HABBLAUD_CODEX'))?.trim();
   return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
 }
 
@@ -1063,7 +1067,7 @@ async function up(opts: Options, port: number): Promise<void> {
   // Codex folder (CODEX_HOME) listed or found as if it were Claude Code's: it is not mounted as a Claude account.
   // It goes in (only the conversations and the locks) as a Codex account, just below.
   const claudeRefused = codexDirsRefused(process.env, HOME);
-  const codexDirs = codexDisabled(process.env) ? [] : discoverCodexDirs(process.env, HOME);
+  const codexDirs = codexDisabled(process.env, readEnvFile()) ? [] : discoverCodexDirs(process.env, HOME);
   for (const dir of claudeRefused) if (!codexDirs.includes(dir)) warn(tr('{0} is a Codex folder, not a Claude Code one; account skipped.', [tildify(dir)]));
   const codexAccounts = detectCodexAccounts(codexDirs, {
     home: HOME,
