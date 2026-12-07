@@ -145,6 +145,10 @@ describe('masked secrets', () => {
       expect('label' in d ? d.label : d.text).toBe(text);
       expect(JSON.stringify(d)).not.toContain('ghp_A');
     }
+    // A valid address whose subdomain is a token: the host is masked too.
+    const ws = describeShellJob('Monitor', { ws: { url: `wss://${tok}.example.com/stream` } });
+    expect(ws.label).toBe('Listening to gh*_***.example.com');
+    expect(JSON.stringify(ws)).not.toMatch(/ghp_a/i);
     // The "waiting for" text was cut and never masked.
     expect(describeWaitingFor(`waiting on ${tok}`)).toBe('waiting on gh*_***');
   });

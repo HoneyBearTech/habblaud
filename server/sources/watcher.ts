@@ -527,7 +527,7 @@ export class ClaudeWatcher implements AgentSource {
     const title = titleOf(s);
     if (title) summary.title = title;
     if (s.model) summary.model = s.model;
-    if (s.gitBranch) summary.gitBranch = s.gitBranch;
+    if (s.gitBranch) summary.gitBranch = maskedCut(s.gitBranch, 120);
     if (s.permissionMode) summary.permissionMode = s.permissionMode;
     if (s.lastAt !== undefined) summary.lastAt = s.lastAt;
     this.opts.office.applyTranscript(t.key, summary);
@@ -787,7 +787,7 @@ export class ClaudeWatcher implements AgentSource {
     const summary: TranscriptSummary = { tasks: s.tasks, stats: { ...s.stats } };
     if (s.firstAt !== undefined) summary.firstAt = s.firstAt;
     if (s.model) summary.model = s.model;
-    if (s.gitBranch) summary.gitBranch = s.gitBranch;
+    if (s.gitBranch) summary.gitBranch = maskedCut(s.gitBranch, 120);
     if (s.permissionMode) summary.permissionMode = s.permissionMode;
     if (s.lastAt !== undefined) summary.lastAt = s.lastAt;
     this.opts.office.applyTranscript(sub.id, summary);

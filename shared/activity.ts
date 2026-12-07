@@ -81,9 +81,10 @@ export function basename(p: string): string {
   return i >= 0 ? clean.slice(i + 1) : clean;
 }
 
+/** Host of a web address (masked: a subdomain can carry a token), or the start of what isn't one. */
 function domainOf(url: string): string {
   try {
-    return new URL(url).hostname.replace(/^www\./, '');
+    return maskedCut(new URL(url).hostname.replace(/^www\./, ''));
   } catch {
     return maskedCut(url, 30);
   }

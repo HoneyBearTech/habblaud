@@ -588,7 +588,7 @@ export class PermissionRegistry {
     }
     const main = office.list().find((a) => a.kind === 'main' && ownHookAgent(a) && a.sessionId === sessionId && a.status !== 'offline');
     if (!main) return undefined;
-    return agentId ? { id: main.id, subagent: agentType ?? tr('subagent') } : { id: main.id };
+    return agentId ? { id: main.id, subagent: (agentType ? maskedCut(agentType, 40) : '') || tr('subagent') } : { id: main.id };
   }
 
   /**
@@ -606,7 +606,7 @@ export class PermissionRegistry {
     if (own) return { id: own.id };
     const main = find(sessionId);
     if (!main) return undefined;
-    return sub ? { id: main.id, subagent: agentType ?? tr('subagent') } : { id: main.id };
+    return sub ? { id: main.id, subagent: (agentType ? maskedCut(agentType, 40) : '') || tr('subagent') } : { id: main.id };
   }
 
   private queueOf(p: Pending): { queued?: number } {

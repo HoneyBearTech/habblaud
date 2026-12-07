@@ -215,6 +215,28 @@ describe('release', () => {
     expect(bash('gh release create v2', 'HTTP 422: Validation Failed', { error: true })).toBeUndefined();
     expect(bash('gh release view v1', 'https://github.com/acme/loja/releases/tag/v1')).toBeUndefined();
   });
+
+  it('a token across the 60-character cut of the tag is masked first', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const ev = bash('gh release create v1', `https://github.com/acme/loja/releases/tag/v1-${'x'.repeat(50)}-${tok}\n`);
+    expect(ev).toMatchObject({ kind: 'release' });
+    expect(ev?.kind === 'release' && ev.tag).toMatch(/^v1-x+-gh\*_\*…$/);
+    expect(JSON.stringify(ev?.kind === 'release' && ev.tag)).not.toContain('ghp_A');
+  });
+});
+
+describe('CI names are masked before the 40-character cut', () => {
+  const tok = `ghp_${'A'.repeat(36)}`;
+  const name = `CI ${'x'.repeat(30)} ${tok}`;
+
+  it('MCP workflow run and gh pr checks', () => {
+    const run = mcp('mcp__github__get_workflow_run', { owner: 'acme', repo: 'loja', run_id: 1 }, JSON.stringify({ name, head_branch: 'main', status: 'completed', conclusion: 'failure' }));
+    expect(run).toMatchObject({ kind: 'ci_failed', branch: 'main' });
+    expect(run?.kind === 'ci_failed' && run.workflow).toMatch(/^CI x+ gh\*_\*/);
+    expect(JSON.stringify(run)).not.toContain('ghp_A');
+    const checks = bash('gh pr checks 2 --json name,bucket', JSON.stringify([{ name, bucket: 'fail' }]));
+    expect(JSON.stringify(checks)).not.toContain('ghp_A');
+  });
 });
 
 describe('in the transcript parser', () => {

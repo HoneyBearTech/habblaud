@@ -255,6 +255,21 @@ describe('ClaudeWatcher', () => {
     expect(JSON.stringify(c.agents())).not.toContain('ghp_A');
   });
 
+  it('masks a custom subagent type in the role and the branch shown in the drawer', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    writeLines(c.transcript('sess-a'), [
+      L.raw('ai-title', { aiTitle: 'Shopping cart' }),
+      L.prompt('Fix the cart total', { at: c.now() - 5000, gitBranch: `feat/${tok}` }),
+    ]);
+    c.openSession(100, 'sess-a');
+    c.watcher.boot();
+    expect(c.agent('.claude:100')!.gitBranch).toBe('feat/gh*_***');
+    c.subFile('sess-a', 'k1', { agentType: `custom-${tok}`, description: 'Check', requestShape: 'foreground' }, [L.prompt('Started', { agentId: 'k1' })]);
+    c.poll();
+    expect(c.agent('sess-a:k1')!.role).toBe('custom-gh*_***');
+    expect(JSON.stringify(c.agents())).not.toContain('ghp_A');
+  });
+
   it('background subagent: the launch does not complete it; the notification does', () => {
     bootWithSession();
     appendLines(c.transcript('sess-a'), [

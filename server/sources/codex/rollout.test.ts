@@ -296,6 +296,12 @@ describe('secrets masked before any cut', () => {
     expect(error.detail).toBe(`Error: ${'x'.repeat(120)} gh*_***`);
   });
 
+  it('apply_patch with several files: the list of files in the detail is masked', () => {
+    const patch = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', '-a', '+b', `*** Add File: /p/src/${tok}.ts`, '+x', '*** End Patch'].join('\n');
+    const { desc } = describeCodexTool('apply_patch', { input: patch });
+    expect(desc.detail).toBe('/p/src/app.ts, /p/src/gh*_***.ts');
+  });
+
   it('subagent nickname and role, which were not masked', () => {
     const m = parseSessionMeta({ id: T, source: { subagent: { thread_spawn: { parent_thread_id: threadId(2), agent_nickname: `Kepler ${tok}`, agent_role: `explorer ${tok}` } } } });
     expect(m).toMatchObject({ agentNickname: 'Kepler gh*_***', agentRole: 'explorer gh*_***' });

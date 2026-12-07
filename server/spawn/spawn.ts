@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { maskedCut } from '../../shared/activity';
 import { tr } from '../../shared/i18n';
 import { attachmentsRoot, promptWithAttachments, writeAttachments, type Attachment, type AttachmentStore } from './attachments';
 
@@ -91,9 +92,9 @@ export function spawnUrl(req: SpawnRequest): string {
   return `claude://code/new?${q.toString().replace(/\+/g, '%20')}`;
 }
 
-/** Name of the background session: "Habblaud: " + start of the 1st line of the request. */
+/** Name of the background session: "Habblaud: " + start of the 1st line of the request (secrets masked before the cut). */
 export function sessionName(prompt: string): string {
-  const line = prompt.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  const line = maskedCut(prompt.split('\n').map((l) => l.trim()).find(Boolean) ?? '');
   const cut = line.length > NAME_MAX ? `${line.slice(0, NAME_MAX - 1)}…` : line;
   return cut ? `Habblaud: ${cut}` : 'Habblaud';
 }

@@ -482,6 +482,14 @@ describe('Codex source: hook events', () => {
     expect(ctx.agent(`.codex:${C}`)?.status).toBe('done');
   });
 
+  it('the role from the hook (before the rollout says it) is masked', () => {
+    const ctx = setup();
+    ctx.source.boot();
+    ctx.hook(ev('SessionStart'));
+    expect(ctx.hook(ev('SubagentStart', { agent_id: C, agent_type: `worker ghp_${'A'.repeat(36)}` }))).toBe(true);
+    expect(ctx.agent(`.codex:${C}`)).toMatchObject({ kind: 'sub', role: 'Worker gh*_***' });
+  });
+
   it('unknown event, invalid session or no matching account: false', () => {
     const ctx = setup({ names: ['.codex', '.codex-work'] });
     ctx.source.boot();

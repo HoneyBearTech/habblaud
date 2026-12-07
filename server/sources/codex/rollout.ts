@@ -336,7 +336,7 @@ export function describeCodexTool(rawName: string, input: Rec, namespace?: strin
       if (!first) return { desc: describeTool('Edit', {}), tool: 'Edit' };
       const tool = first.kind === 'add' ? 'Write' : 'Edit';
       const desc = describeTool(tool, { file_path: first.path });
-      if (files.length > 1) desc.detail = truncate(files.map((f) => f.path).join(', '), 300);
+      if (files.length > 1) desc.detail = maskedCut(files.map((f) => f.path).join(', '), 300);
       return { desc, tool };
     }
     case 'exec':

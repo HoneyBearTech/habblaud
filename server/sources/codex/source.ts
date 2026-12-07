@@ -30,6 +30,7 @@
 // end window of large rollouts; the start is read later, in the background), with endBoot in a `finally`.
 import { createReadStream, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
+import { maskedCut } from '../../../shared/activity';
 import type { AccountUsage, Activity, AgentStatus, SourceInfo } from '../../../shared/types';
 import type { DetectedAccount } from '../../accounts/detect';
 import type { AccountEntry, AccountsService } from '../../accounts/service';
@@ -166,9 +167,10 @@ function rec(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 }
 
+/** Visible role: masked (the hook's agent_type is the agent's own text) and capitalized. */
 function roleOf(raw: string | undefined): string {
   if (!raw) return SUB_ROLE;
-  const r = raw.trim();
+  const r = maskedCut(raw.trim(), 40);
   return r ? `${r[0].toUpperCase()}${r.slice(1)}` : SUB_ROLE;
 }
 
@@ -695,7 +697,7 @@ export class CodexSource implements AgentSource, CodexLive {
     if (s.title) summary.title = s.title;
     if (s.model) summary.model = s.model;
     const branch = s.gitBranch ?? t.meta?.gitBranch;
-    if (branch) summary.gitBranch = branch;
+    if (branch) summary.gitBranch = maskedCut(branch, 120);
     if (s.firstAt !== undefined) summary.firstAt = s.firstAt;
     if (s.lastAt !== undefined) summary.lastAt = s.lastAt;
     this.opts.office.applyTranscript(t.key, summary);
