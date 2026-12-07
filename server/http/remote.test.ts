@@ -11,6 +11,7 @@ import { tempDir } from '../test/fixtures';
 import { createApiHandler, sendJson } from './app';
 import { createRequestGuard, isLoopbackHost } from './guard';
 import {
+  clientSource,
   COOKIE,
   createRemoteGate,
   isRemoteRequest,
@@ -19,11 +20,13 @@ import {
   normalizeIp,
   parseAllow,
   parseRemoteConfig,
+  parseTrustProxy,
   readCookie,
   RemoteSessions,
   SESSION_MS,
   sourceKey,
   type RemoteFeature,
+  type RemoteGateDeps,
 } from './remote';
 import { Hub } from './sse';
 import { hashPassword, parsePasswordHash } from '../remote/password';
@@ -66,6 +69,19 @@ describe('parseRemoteConfig', () => {
     expect(docker).toMatchObject({ port: 4748, host: '0.0.0.0' });
     expect(docker?.tls?.dir).toBe('/remote-tls');
     expect(parseRemoteConfig(env, false, TLS_FILES).config).toMatchObject({ port: 9999, host: '10.0.0.1' });
+  });
+  it('HABBLAUD_REMOTE_TRUST_PROXY: only with the variable, normalized, with the entries that are not addresses reported', () => {
+    const on = parseRemoteConfig({ ...base, HABBLAUD_REMOTE_TRUST_PROXY: '192.0.2.10, ::FFFF:192.0.2.11,proxy.example, ' }, false, TLS_FILES).config;
+    expect([...on!.trustProxy]).toEqual(['192.0.2.10', '192.0.2.11']);
+    expect(on!.trustProxyInvalid).toEqual(['proxy.example']);
+    const off = parseRemoteConfig(base, false, TLS_FILES).config;
+    expect(off!.trustProxy.size).toBe(0);
+    expect(off!.trustProxyInvalid).toEqual([]);
+  });
+  it('in Docker it ignores HABBLAUD_REMOTE_TRUST_PROXY (every visitor arrives from the gateway, so trusting it would trust everyone)', () => {
+    const docker = parseRemoteConfig({ ...base, HABBLAUD_REMOTE_TRUST_PROXY: '192.0.2.10,junk' }, true, TLS_FILES).config;
+    expect(docker!.trustProxy.size).toBe(0);
+    expect(docker!.trustProxyInvalid).toEqual([]);
   });
   it('HABBLAUD_REMOTE_ALLOW: list, ignores unknown names, "none" = view only', () => {
     expect([...parseAllow('messages, Terminal, bogus')]).toEqual(['messages', 'terminal']);
@@ -445,6 +461,47 @@ describe('normalizeIp and sourceKey', () => {
   });
 });
 
+describe('clientSource and parseTrustProxy', () => {
+  const trusted = new Set(['192.0.2.1', '192.0.2.2', '2001:db8:ff::1']);
+
+  it('headers from a sender that is not a trusted proxy are ignored', () => {
+    expect(clientSource('203.0.113.5', '198.51.100.7', new Set())).toBe('203.0.113.5');
+    expect(clientSource('203.0.113.5', '198.51.100.7', trusted)).toBe('203.0.113.5');
+  });
+
+  it('through a trusted proxy: the first address from the right that is not a trusted proxy', () => {
+    // A forged address on the left is ignored.
+    expect(clientSource('192.0.2.1', '203.0.113.66, 198.51.100.7', trusted)).toBe('198.51.100.7');
+    // Junk on the left is ignored too.
+    expect(clientSource('192.0.2.1', 'junk, 198.51.100.7', trusted)).toBe('198.51.100.7');
+    // Trailing trusted proxies are skipped.
+    expect(clientSource('192.0.2.1', '198.51.100.7, 192.0.2.2', trusted)).toBe('198.51.100.7');
+    expect(clientSource('192.0.2.1', ['203.0.113.66', '198.51.100.7'], trusted)).toBe('198.51.100.7');
+  });
+
+  it('missing or empty header, junk as the first non-proxy entry, or only proxies: the proxy\'s own address', () => {
+    expect(clientSource('192.0.2.1', undefined, trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', '', trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', 'unknown', trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', '198.51.100.7, junk', trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', '192.0.2.2', trusted)).toBe('192.0.2.1');
+    expect(clientSource(undefined, '198.51.100.7', trusted)).toBe('unknown');
+  });
+
+  it('compares every address in one normal form, and keys IPv6 visitors by /64', () => {
+    expect(clientSource('::ffff:192.0.2.1', '::ffff:198.51.100.7, ::FFFF:192.0.2.2', trusted)).toBe('198.51.100.7');
+    expect(clientSource('2001:0DB8:00FF:0:0:0:0:0001', '2001:db8:aa:bb::1, 2001:db8:ff:0::1', trusted)).toBe('2001:db8:aa:bb::/64');
+    expect(clientSource('2001:db8:aa:bb::1234', undefined, new Set())).toBe('2001:db8:aa:bb::/64');
+  });
+
+  it('parseTrustProxy keeps addresses (normalized), lists the rest, and an empty value gives nothing', () => {
+    const r = parseTrustProxy('192.0.2.1, ::ffff:192.0.2.2, 2001:0DB8::0001, 192.0.2.0/24, ');
+    expect([...r.ips].sort()).toEqual(['192.0.2.1', '192.0.2.2', '2001:db8::1']);
+    expect(r.invalid).toEqual(['192.0.2.0/24']);
+    expect(parseTrustProxy(undefined)).toEqual({ ips: new Set(), invalid: [] });
+  });
+});
+
 describe('readCookie', () => {
   it('finds the cookie by name', () => {
     expect(readCookie('a=1; habblaud_remote=v1.x.y; b=2', COOKIE)).toBe('v1.x.y');
@@ -469,7 +526,10 @@ afterEach(async () => {
 });
 
 /** A local port (without login) and a remote one (with login), over the SAME API, as in server/index.ts. */
-async function start(allow: RemoteFeature[] = ['permissions']): Promise<Harness> {
+async function start(
+  allow: RemoteFeature[] = ['permissions'],
+  opts: { trustProxy?: string[]; throttle?: LoginThrottle; verify?: RemoteGateDeps['verify'] } = {},
+): Promise<Harness> {
   const tmp = tempDir();
   const dir = join(tmp.dir, '.claude');
   mkdirSync(join(dir, 'sessions'), { recursive: true });
@@ -525,7 +585,14 @@ async function start(allow: RemoteFeature[] = ['permissions']): Promise<Harness>
     },
   });
   const guard = createRequestGuard();
-  const gate = createRemoteGate({ config: CFG, sessions: new RemoteSessions(SECRET, CFG), secure: false });
+  const gate = createRemoteGate({
+    config: CFG,
+    sessions: new RemoteSessions(SECRET, CFG),
+    secure: false,
+    trustProxy: new Set(opts.trustProxy ?? []),
+    throttle: opts.throttle,
+    verify: opts.verify,
+  });
   const page = (_req: http.IncomingMessage, res: http.ServerResponse) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<!doctype html><title>Habblaud</title>');
@@ -895,7 +962,7 @@ describe('Secure cookie and CA download', () => {
   it('with HTTPS the cookie carries Secure; /remote/ca.crt is public and only exists with the CA', async () => {
     const tmp = tempDir();
     const caFile = join(tmp.dir, 'ca.crt');
-    const gate = createRemoteGate({ config: CFG, sessions: new RemoteSessions(SECRET, CFG), secure: true, caFile });
+    const gate = createRemoteGate({ config: CFG, sessions: new RemoteSessions(SECRET, CFG), secure: true, caFile, trustProxy: new Set(['127.0.0.1']) });
     const server = http.createServer((req, res) => {
       if (!gate(req, res, new URL(req.url ?? '/', 'http://x'))) {
         res.writeHead(204);
@@ -910,6 +977,12 @@ describe('Secure cookie and CA download', () => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const r = await request(base, '/api/remote/login', { method: 'POST', body: CREDS });
     expect(r.headers['set-cookie']?.[0]).toMatch(/; Secure$/);
+    // A trusted proxy can add Secure, never take it away.
+    const http1 = { 'X-Forwarded-Proto': 'http' };
+    const viaProxy = await request(base, '/api/remote/login', { method: 'POST', body: CREDS, headers: http1 });
+    expect(viaProxy.headers['set-cookie']?.[0]).toMatch(/; Secure$/);
+    const out = await request(base, '/api/remote/logout', { method: 'POST', body: {}, headers: http1 });
+    expect(out.headers['set-cookie']?.[0]).toMatch(/Max-Age=0; Secure$/);
     expect((await request(base, '/remote/ca.crt')).status).toBe(404);
     expect((await request(base, '/login')).body).not.toContain('/remote/ca.crt');
     const { writeFileSync } = await import('node:fs');
@@ -918,5 +991,95 @@ describe('Secure cookie and CA download', () => {
     expect(ca.status).toBe(200);
     expect(ca.headers['content-type']).toBe('application/x-x509-ca-cert');
     expect((await request(base, '/login')).body).toContain('/remote/ca.crt');
+  });
+});
+
+describe('per-address brake on the remote port (HTTP)', () => {
+  const WRONG = { user: 'ana', password: 'wrong' };
+  const tryLogin = (base: string, headers: Record<string, string>, body: unknown = WRONG) =>
+    request(base, '/api/remote/login', { method: 'POST', headers, body });
+  const from = (ip: string) => ({ 'X-Forwarded-For': ip });
+
+  /** A password check that waits until released, to hold checks open. */
+  function heldVerify() {
+    const waiting: Array<() => void> = [];
+    const verify: RemoteGateDeps['verify'] = (password) =>
+      new Promise((ok) => waiting.push(() => ok(password === PASSWORD)));
+    const until = async (n: number) => {
+      for (let i = 0; i < 200 && waiting.length < n; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(waiting.length).toBe(n);
+    };
+    const releaseAll = () => {
+      while (waiting.length) waiting.shift()!();
+    };
+    return { verify, until, releaseAll };
+  }
+
+  it("behind a trusted proxy, an attacker's wrong passwords don't lock the owner out", async () => {
+    const s = await start([], { trustProxy: ['127.0.0.1'], throttle: new LoginThrottle(() => 0) });
+    for (let i = 0; i < 5; i++) expect((await tryLogin(s.remoteBase, from('203.0.113.9'))).status).toBe(401);
+    const blocked = await tryLogin(s.remoteBase, from('203.0.113.9'));
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    // A forged address on the left doesn't get the attacker a fresh brake.
+    expect((await tryLogin(s.remoteBase, from('198.51.100.7, 203.0.113.9'))).status).toBe(429);
+    const owner = await tryLogin(s.remoteBase, from('198.51.100.7'), CREDS);
+    expect(owner.status).toBe(200);
+    expect(owner.headers['set-cookie']?.[0]).toMatch(/habblaud_remote=/);
+  });
+
+  it('without a trusted proxy, changing X-Forwarded-For does not escape the brake', async () => {
+    const s = await start([], { throttle: new LoginThrottle(() => 0) });
+    for (let i = 0; i < 5; i++) expect((await tryLogin(s.remoteBase, from(`203.0.113.${i + 1}`))).status).toBe(401);
+    expect((await tryLogin(s.remoteBase, from('198.51.100.99'))).status).toBe(429);
+  });
+
+  it("a second try from an address while its first is still being checked is refused, without blocking other addresses", async () => {
+    const held = heldVerify();
+    const s = await start([], { trustProxy: ['127.0.0.1'], verify: held.verify });
+    const first = tryLogin(s.remoteBase, from('203.0.113.1'));
+    await held.until(1);
+    const again = await tryLogin(s.remoteBase, from('203.0.113.1'));
+    expect(again.status).toBe(429);
+    expect(JSON.parse(again.body).error).toBe('Too many attempts. Try again in 1 s.');
+    const other = tryLogin(s.remoteBase, from('198.51.100.7'), CREDS);
+    await held.until(2);
+    held.releaseAll();
+    expect((await first).status).toBe(401);
+    expect((await other).status).toBe(200);
+  });
+
+  it('at most 4 checks at once: a 5th from a 5th address gets "try again in 1 s"', async () => {
+    const held = heldVerify();
+    const s = await start([], { trustProxy: ['127.0.0.1'], verify: held.verify });
+    const running = [1, 2, 3, 4].map((i) => tryLogin(s.remoteBase, from(`203.0.113.${i}`)));
+    await held.until(4);
+    const fifth = await tryLogin(s.remoteBase, from('203.0.113.5'));
+    expect(fifth.status).toBe(429);
+    expect(fifth.headers['retry-after']).toBe('1');
+    expect(JSON.parse(fifth.body).error).toBe('Too many attempts. Try again in 1 s.');
+    held.releaseAll();
+    for (const r of await Promise.all(running)) expect(r.status).toBe(401);
+    const later = tryLogin(s.remoteBase, from('203.0.113.5'), CREDS);
+    await held.until(1);
+    held.releaseAll();
+    expect((await later).status).toBe(200);
+  });
+
+  it('Secure only when a trusted proxy reports HTTPS, for sign-in and sign-out', async () => {
+    const cookieOf = async (base: string, path: string, headers: Record<string, string>) =>
+      (await request(base, path, { method: 'POST', headers, body: path.endsWith('login') ? CREDS : {} })).headers['set-cookie']?.[0] ?? '';
+    const https = { 'X-Forwarded-Proto': 'https' };
+    const trusted = await start([], { trustProxy: ['127.0.0.1'] });
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/login', https)).toMatch(/; Secure$/);
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/logout', https)).toMatch(/Max-Age=0; Secure$/);
+    // The nearest proxy's value (the last one) counts.
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/login', { 'X-Forwarded-Proto': 'http, https' })).toMatch(/; Secure$/);
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/login', { 'X-Forwarded-Proto': 'https, http' })).not.toMatch(/Secure/);
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/login', {})).not.toMatch(/Secure/);
+    expect(await cookieOf(trusted.remoteBase, '/api/remote/logout', {})).not.toMatch(/Secure/);
+    const untrusted = await start();
+    expect(await cookieOf(untrusted.remoteBase, '/api/remote/login', https)).not.toMatch(/Secure/);
+    expect(await cookieOf(untrusted.remoteBase, '/api/remote/logout', https)).not.toMatch(/Secure/);
   });
 });

@@ -17,8 +17,14 @@
 //   HABBLAUD_REMOTE_PORT / HABBLAUD_REMOTE_HOST  Node only (default 0.0.0.0:4748); in Docker the container always
 //                           listens on 0.0.0.0:4748 and what decides the exposure is the published port
 //                           (HABBLAUD_REMOTE_BIND).
+//   HABBLAUD_REMOTE_TRUST_PROXY  set by hand, Node only: exact IP addresses (comma-separated) of reverse proxies in
+//                           front of the port. Only on requests that come straight from one of them, the brake reads
+//                           the visitor's address from X-Forwarded-For and X-Forwarded-Proto: https adds Secure to the
+//                           cookie; without it both headers are ignored. Ignored in Docker: every visitor arrives from
+//                           Docker's gateway address, so trusting it would trust everyone.
 //
-// Session: HttpOnly + SameSite=Strict cookie (+ Secure with HTTPS) signed with HMAC; key = random secret in
+// Session: HttpOnly + SameSite=Strict cookie (+ Secure with HTTPS, on the port or reported by a trusted proxy) signed
+// with HMAC; key = random secret in
 // <dataDir>/remote-secret mixed with the user and the password hash: changing the password drops all sessions.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
@@ -51,6 +57,10 @@ export interface RemoteConfig {
   /** Text of the hash as it came from the environment (it goes into the sessions' key). */
   passwordHashText: string;
   allow: ReadonlySet<RemoteFeature>;
+  /** Reverse proxies (exact addresses, normalized) whose X-Forwarded-For and X-Forwarded-Proto count; empty = none (HABBLAUD_REMOTE_TRUST_PROXY). */
+  trustProxy: ReadonlySet<string>;
+  /** Entries of HABBLAUD_REMOTE_TRUST_PROXY that aren't IP addresses (the server warns about them at start-up). */
+  trustProxyInvalid: readonly string[];
   /** Absent = plain HTTP (only with HABBLAUD_REMOTE_INSECURE_HTTP=1). */
   tls?: RemoteTls;
 }
@@ -92,8 +102,20 @@ export function parseRemoteConfig(
   const rawPort = Number.parseInt(env.HABBLAUD_REMOTE_PORT ?? '', 10);
   const port = inDocker ? DEFAULT_REMOTE_PORT : Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : DEFAULT_REMOTE_PORT;
   const host = inDocker ? '0.0.0.0' : env.HABBLAUD_REMOTE_HOST?.trim() || '0.0.0.0';
+  // In Docker every visitor arrives from the gateway's address: trusting it would trust everyone.
+  const trust = parseTrustProxy(inDocker ? undefined : env.HABBLAUD_REMOTE_TRUST_PROXY);
   return {
-    config: { port, host, user, passwordHash, passwordHashText: hashText, allow: parseAllow(env.HABBLAUD_REMOTE_ALLOW), tls: hasTls ? tls : undefined },
+    config: {
+      port,
+      host,
+      user,
+      passwordHash,
+      passwordHashText: hashText,
+      allow: parseAllow(env.HABBLAUD_REMOTE_ALLOW),
+      trustProxy: trust.ips,
+      trustProxyInvalid: trust.invalid,
+      tls: hasTls ? tls : undefined,
+    },
   };
 }
 
@@ -304,6 +326,52 @@ export function normalizeIp(raw: string | undefined): string | undefined {
 export function sourceKey(ip: string): string {
   if (!net.isIPv6(ip)) return ip;
   return `${formatIpv6([...ipv6Groups(ip).slice(0, 4), 0, 0, 0, 0])}/64`;
+}
+
+/** HABBLAUD_REMOTE_TRUST_PROXY: exact IP addresses, comma-separated. `invalid` holds what isn't one (warned about and ignored). */
+export function parseTrustProxy(raw: string | undefined): { ips: Set<string>; invalid: string[] } {
+  const ips = new Set<string>();
+  const invalid: string[] = [];
+  for (const part of (raw ?? '').split(',')) {
+    const p = part.trim();
+    if (!p) continue;
+    const ip = normalizeIp(p);
+    if (ip) ips.add(ip);
+    else invalid.push(p);
+  }
+  return { ips, invalid };
+}
+
+/** A header that may come more than once, as one comma-separated list. */
+function headerList(raw: string | string[] | undefined): string[] {
+  return (Array.isArray(raw) ? raw.join(',') : (raw ?? '')).split(',');
+}
+
+/**
+ * Who is on the other side, as the brake's key: the direct sender, or, when it is a trusted proxy, the first address of
+ * X-Forwarded-For that isn't a trusted proxy, read from the right. Each proxy adds the address it received from at the
+ * right end and the visitor controls everything to the left, so junk further left is ignored. If that first non-proxy
+ * entry is junk, or the header is empty or lists only proxies, the proxy's own address is used. From any other sender
+ * the header is ignored: anyone can write it.
+ */
+export function clientSource(peer: string | undefined, xff: string | string[] | undefined, trusted: ReadonlySet<string>): string {
+  const p = normalizeIp(peer);
+  if (!p) return 'unknown';
+  if (!trusted.has(p) || xff === undefined) return sourceKey(p);
+  const hops = headerList(xff);
+  for (let i = hops.length - 1; i >= 0; i--) {
+    const ip = normalizeIp(hops[i]);
+    if (!ip) return sourceKey(p);
+    if (!trusted.has(ip)) return sourceKey(ip);
+  }
+  return sourceKey(p);
+}
+
+/** The request came straight from a trusted proxy that spoke HTTPS with the browser (the last X-Forwarded-Proto is the nearest proxy's). */
+export function viaTrustedHttps(req: IncomingMessage, trusted: ReadonlySet<string>): boolean {
+  const p = normalizeIp(req.socket.remoteAddress);
+  if (!p || !trusted.has(p)) return false;
+  return headerList(req.headers['x-forwarded-proto']).pop()?.trim().toLowerCase() === 'https';
 }
 
 const FREE_FAILURES = 5;
@@ -552,11 +620,14 @@ function cookieHeader(value: string, maxAgeS: number, secure: boolean): string {
 export interface RemoteGateDeps {
   config: Pick<RemoteConfig, 'user' | 'passwordHash'>;
   sessions: RemoteSessions;
-  /** Cookie with Secure (the port speaks HTTPS). */
+  /** Cookie always with Secure (the port speaks HTTPS). A trusted proxy reporting X-Forwarded-Proto: https also adds it. */
   secure: boolean;
   /** Public CA file served at /remote/ca.crt (absent = no download). */
   caFile?: string;
   throttle?: LoginThrottle;
+  /** Trusted reverse proxies (normalized exact addresses): only from them X-Forwarded-For (the brake's address) and
+   *  X-Forwarded-Proto (Secure cookie) count. */
+  trustProxy?: ReadonlySet<string>;
   /** Password check (injectable in the tests; default: scrypt). */
   verify?: (password: string, hash: PasswordHash) => Promise<boolean>;
 }
@@ -568,6 +639,9 @@ export interface RemoteGateDeps {
 export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, res: ServerResponse, url: URL) => boolean {
   const throttle = deps.throttle ?? new LoginThrottle();
   const verify = deps.verify ?? verifyPassword;
+  const trusted = deps.trustProxy ?? new Set<string>();
+  // A proxy can add Secure, never remove it.
+  const secureFor = (req: IncomingMessage) => deps.secure || viaTrustedHttps(req, trusted);
   const caAvailable = () => !!deps.caFile && existsSync(deps.caFile);
   return (req, res, url) => {
     const path = url.pathname;
@@ -580,8 +654,8 @@ export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, r
         return true;
       }
       // Read on arrival, before the body: the brake belongs to this sender.
-      const ip = normalizeIp(req.socket.remoteAddress);
-      const source = ip ? sourceKey(ip) : 'unknown';
+      const source = clientSource(req.socket.remoteAddress, req.headers['x-forwarded-for'], trusted);
+      const secure = secureFor(req);
       const tooMany = () => {
         const wait = Math.max(1, throttle.retryAfter(source));
         sendJson(res, 429, { error: tr('Too many attempts. Try again in {0} s.', [wait]) }, { 'Retry-After': String(wait) });
@@ -613,7 +687,7 @@ export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, r
           if (!(okUser && okPassword)) return sendJson(res, 401, { error: tr('Incorrect username or password.') });
           ok = true;
           const { token, maxAgeS } = deps.sessions.issue();
-          sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader(token, maxAgeS, deps.secure) });
+          sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader(token, maxAgeS, secure) });
         })
         .catch(() => {
           if (!res.headersSent) sendJson(res, 400, { error: tr('invalid request') });
@@ -629,7 +703,7 @@ export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, r
       if (method !== 'POST') sendJson(res, 405, { error: tr('method not allowed') }, { Allow: 'POST' });
       else {
         deps.sessions.revoke(readCookie(req.headers.cookie, COOKIE));
-        sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0, deps.secure) });
+        sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0, secureFor(req)) });
       }
       return true;
     }
