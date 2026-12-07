@@ -1638,7 +1638,7 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "interactive terminal disabled (see the server log)": "terminal interativo desligado (veja o log do servidor)",
   "character editing disabled: it only works when Habblaud is reachable only from the computer running it": "editar o personagem desligado: só funciona com o Habblaud acessível apenas pelo próprio computador",
   "the character can only be edited from the computer running Habblaud (http://localhost or http://127.0.0.1)": "o personagem só é editado pelo próprio computador (http://localhost ou http://127.0.0.1)",
-  "Codex events are only accepted from the computer running Habblaud (http://localhost or http://127.0.0.1)": "eventos do Codex só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)",
+  "Codex events are only accepted from the computer running Habblaud (http://localhost or http://127.0.0.1; in Docker, with the hook key's proof)": "eventos do Codex só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1; no Docker, com a prova da chave do hook)",
   "messages from the office disabled: they only work when Habblaud is reachable only from the computer running it (and without HABBLAUD_MENSAGENS=0)": "mensagens pelo escritório desligadas: só funcionam com o Habblaud acessível apenas pelo próprio computador (e sem HABBLAUD_MENSAGENS=0)",
   "messages can only be sent from the computer running Habblaud (http://localhost or http://127.0.0.1)": "mensagens só são mandadas pelo próprio computador (http://localhost ou http://127.0.0.1)",
   "agent not found": "agente não encontrado",
@@ -3403,4 +3403,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "the log file": "o arquivo de log",
   "✗ {0} has a line break or another control character ({1}): a background job can't use it. Nothing was changed.": "✗ {0} tem uma quebra de linha ou outro caractere de controle ({1}): uma tarefa em segundo plano não pode usá-lo. Nada foi alterado.",
   "✗ the log file {0} can't be written in a systemd unit. Nothing was changed.": "✗ o arquivo de log {0} não pode ser escrito numa unidade do systemd. Nada foi alterado.",
+  "Codex: {0} is not a valid hook key (it must be a 32-byte file). Delete it and restart Habblaud to create a new one; until then, Codex approvals stay in the terminal.": "Codex: {0} não é uma chave do hook válida (precisa ser um arquivo de 32 bytes). Apague-a e reinicie o Habblaud para criar uma nova; até lá, as aprovações do Codex ficam no terminal.",
+  "Codex: couldn't read or create the hook key {0}; Codex approvals stay in the terminal.": "Codex: não consegui ler nem criar a chave do hook {0}; as aprovações do Codex ficam no terminal.",
+  "Codex: the hook key mounted in the container is not valid (it must be a 32-byte file). Delete ~/.habblaud/{0} on your computer and run npm run docker:up again; until then, Codex hook events and approvals are refused.": "Codex: a chave do hook montada no container não é válida (precisa ser um arquivo de 32 bytes). Apague ~/.habblaud/{0} no seu computador e rode o npm run docker:up de novo; até lá, os eventos e as aprovações do hook do Codex são recusados.",
+  "Codex: no hook key in the container ({0}); Codex hook events and approvals are refused. Run npm run docker:up again.": "Codex: sem a chave do hook no container ({0}); os eventos e as aprovações do hook do Codex são recusados. Rode o npm run docker:up de novo.",
 };

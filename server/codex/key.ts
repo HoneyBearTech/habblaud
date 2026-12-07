@@ -6,7 +6,8 @@
 // knows it is talking to the Habblaud of this computer, and not to whoever took the port. Nothing here throws.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { tr } from '../../shared/i18n';
 
 export const HOOK_KEY_FILE = 'codex-hook.key';
 export const PROOF_HEADER = 'x-habblaud-proof';
@@ -100,6 +101,38 @@ export function readHookKey(dir: string, opts: { create?: boolean; mode?: number
 /** The key of readHookKey, or undefined (missing, invalid or unreadable). */
 export function loadHookKey(dir: string, opts: { create?: boolean; mode?: number; repair?: boolean } = {}): Buffer | undefined {
   return readHookKey(dir, opts).key;
+}
+
+/** Environment variable with the path of the key mounted in the container (docker:up). */
+export const HOOK_KEY_ENV = 'HABBLAUD_CODEX_HOOK_KEY';
+
+/**
+ * The key at server start. Only with Codex in the office (`codex`): without it, nothing is read, created or logged.
+ * Outside Docker, `<home>/.habblaud/codex-hook.key`, created if missing (mode 0600, also put back on an existing key of
+ * ours). In Docker, only read from the file docker:up mounts (HABBLAUD_CODEX_HOOK_KEY, named codex-hook.key), never
+ * created or changed. `warning`: what to log when there is no key.
+ */
+export function startupHookKey(o: { codex: boolean; inDocker: boolean; home: string; env: NodeJS.ProcessEnv }): { key?: Buffer; warning?: string } {
+  if (!o.codex) return {};
+  if (!o.inDocker) {
+    const r = readHookKey(join(o.home, '.habblaud'), { create: true });
+    if (r.key) return { key: r.key };
+    return {
+      warning:
+        r.problem === 'invalid'
+          ? tr('Codex: {0} is not a valid hook key (it must be a 32-byte file). Delete it and restart Habblaud to create a new one; until then, Codex approvals stay in the terminal.', [r.file])
+          : tr("Codex: couldn't read or create the hook key {0}; Codex approvals stay in the terminal.", [r.file]),
+    };
+  }
+  const file = o.env[HOOK_KEY_ENV]?.trim();
+  const r = file && basename(file) === HOOK_KEY_FILE ? readHookKey(dirname(file), { repair: false }) : undefined;
+  if (r?.key) return { key: r.key };
+  return {
+    warning:
+      r?.problem === 'invalid'
+        ? tr('Codex: the hook key mounted in the container is not valid (it must be a 32-byte file). Delete ~/.habblaud/{0} on your computer and run npm run docker:up again; until then, Codex hook events and approvals are refused.', [HOOK_KEY_FILE])
+        : tr('Codex: no hook key in the container ({0}); Codex hook events and approvals are refused. Run npm run docker:up again.', [HOOK_KEY_ENV]),
+  };
 }
 
 /** HMAC-SHA256(key, `${role}:${nonce}`) in hex. role 'hook' = the caller proves it is the hook; 'server' = the server proves it is Habblaud. */
