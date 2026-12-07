@@ -2,7 +2,7 @@
   "name": "habblaud",
   "owner": { "name": "Márcio Junior", "url": "https://github.com/marmottajr" },
   "description": "Habblaud plugins, the pixel-art virtual office of your Claude Code sessions.",
-  "version": "1.0.3",
+  "version": "0.1.0",
   "plugins": [
     {
       "name": "habblaud",
