@@ -293,12 +293,15 @@ credenciais › Instalar certificado › Certificado de CA), conferindo a impres
   60 senhas erradas em 5 minutos, somando todos os endereços, pausam todo login até esses 5 minutos acabarem. No
   Docker todo visitante chega pelo endereço do próprio Docker, então todos dividem um freio só.
 - **Atrás de um proxy reverso** (só no modo Node): todo visitante parece vir do endereço do proxy e divide um freio
-  só. `HABBLAUD_REMOTE_TRUST_PROXY=<IP do proxy>` (posta à mão; vários separados por vírgula) faz o Habblaud ler o
+  só. `HABBLAUD_REMOTE_TRUST_PROXY=<IP do proxy>` (definida à mão; vários separados por vírgula) faz o Habblaud ler o
   endereço do visitante no `X-Forwarded-For` e deixa o cookie de login só para HTTPS (`Secure`) quando o proxy avisa
-  `X-Forwarded-Proto: https`, mas só nas requisições que chegam direto desse endereço. Liste só o endereço exato do
-  proxy como o Habblaud o vê: quem consegue enviar por um endereço listado escolhe o endereço que o freio vê, e
-  `127.0.0.1` confia em todo programa deste computador que se conecta à porta remota. O log do servidor lista os
-  proxies confiáveis e avisa das entradas que não são endereços IP. O Docker ignora essa variável.
+  `X-Forwarded-Proto: https`, mas só nas requisições que chegam direto desse endereço. O proxy precisa acrescentar o
+  endereço do visitante ao `X-Forwarded-For` (ou trocar o cabeçalho) e definir ele mesmo o `X-Forwarded-Proto`; um
+  proxy que repassa esses cabeçalhos do visitante sem mexer não pode ser listado. Liste só o endereço exato do proxy
+  como o Habblaud o vê (endereços link-local, `fe80::/10`, e endereços com zona não são aceitos): quem consegue
+  enviar por um endereço listado escolhe o endereço que o freio vê, e `127.0.0.1` confia em todo programa deste
+  computador que se conecta à porta remota. O log do servidor lista os proxies confiáveis e avisa das entradas que
+  ignora. O Docker ignora essa variável.
 - **IP mudou?** O `docker:up` refaz o certificado do servidor quando falta o IP novo ou quando faltam 30 dias para
   vencer, com a mesma CA (o celular segue confiando); o servidor troca o certificado sem reiniciar.
 - **Desligar:** `npm run remote:setup -- --off` e `npm run docker:up`.
@@ -850,7 +853,7 @@ Tudo funciona sem configurar nada. Se precisar ajustar, use variáveis de ambien
 | `HABBLAUD_PTY` | desligado | `1` liga o terminal interativo (abrir, assumir e encerrar sessões do Claude Code pelo escritório; só com acesso local e fora do Docker) e o **Novo agente** (também no Docker, pelo `npm run codex:bridge`). Leia o aviso em [Privacidade e segurança](#privacidade-e-segurança). |
 | `HABBLAUD_CLAUDE_BIN` | `claude` do PATH | O executável do Claude Code que o terminal interativo e o Novo agente rodam. |
 | `HABBLAUD_REMOTE_ALLOW` | `permissions` | O que o [celular com login](#celular-com-login-e-https-aprovando-pedidos) pode fazer: `permissions`, `messages`, `terminal`, `spawn` (separados por vírgula) ou `none`. Os outros `HABBLAUD_REMOTE_*`, menos o `HABBLAUD_REMOTE_TRUST_PROXY`, são escritos pelo `npm run remote:setup`. |
-| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Só no modo Node, posta à mão: endereços IP exatos (separados por vírgula) dos proxies reversos na frente da porta remota, cujos `X-Forwarded-For` e `X-Forwarded-Proto` valem. Veja [Atrás de um proxy reverso](#celular-com-login-e-https-aprovando-pedidos). |
+| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Só no modo Node, definida à mão: endereços IP exatos (separados por vírgula) dos proxies reversos na frente da porta remota que definem eles mesmos o `X-Forwarded-For` e o `X-Forwarded-Proto`; esses cabeçalhos só valem vindos deles. Veja [Atrás de um proxy reverso](#celular-com-login-e-https-aprovando-pedidos). |
 | `HABBLAUD_MENSAGENS` | ligado (com o terminal) | `0` desliga só as mensagens pelo escritório (a caixa no terminal e nos detalhes do agente). |
 | `HABBLAUD_CODEX` | ligado | `0` desliga o Codex no escritório. |
 | `HABBLAUD_CODEX_DIRS` | detecção automática | Pastas do Codex, separadas por vírgula (no lugar de `~/.codex*` e `CODEX_HOME`). |

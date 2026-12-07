@@ -306,10 +306,13 @@ comprobando la huella digital que mostró el setup.
   comparte un solo freno. `HABBLAUD_REMOTE_TRUST_PROXY=<IP del proxy>` (se pone a mano; varias separadas por comas)
   hace que Habblaud lea la dirección del visitante en `X-Forwarded-For` y que la cookie de inicio de sesión sea solo
   para HTTPS (`Secure`) cuando el proxy indica `X-Forwarded-Proto: https`, pero solo en las solicitudes que llegan
-  directamente desde esa dirección. Pon solo la dirección exacta del proxy tal como la ve Habblaud: quien pueda
-  enviar a través de una dirección de la lista elige la dirección que ve el freno, y `127.0.0.1` confía en todo
-  programa de esta computadora que se conecte al puerto remoto. El log del servidor lista los proxies de confianza y
-  avisa de las entradas que no son direcciones IP. Docker la ignora.
+  directamente desde esa dirección. El proxy debe añadir la dirección del visitante a `X-Forwarded-For` (o reemplazar
+  el encabezado) y poner él mismo `X-Forwarded-Proto`; un proxy que reenvía esos encabezados del visitante sin
+  cambiarlos no debe estar en la lista. Pon solo la dirección exacta del proxy tal como la ve Habblaud (no se aceptan
+  direcciones link-local, `fe80::/10`, ni direcciones con zona): quien pueda enviar a través de una dirección de la
+  lista elige la dirección que ve el freno, y `127.0.0.1` confía en todo programa de esta computadora que se conecte
+  al puerto remoto. El log del servidor lista los proxies de confianza y avisa de las entradas que ignora. Docker la
+  ignora.
 - **¿Cambió la IP?** `docker:up` vuelve a emitir el certificado del servidor cuando falta la IP nueva o cuando faltan
   30 días para que venza, con la misma CA (el celular sigue confiando en ella); el servidor cambia el certificado sin
   reiniciarse.
@@ -891,7 +894,7 @@ Todo funciona sin configurar nada. Si necesitas ajustar algo, usa variables de e
 | `HABBLAUD_PTY` | desactivada | `1` activa la terminal interactiva (abrir, tomar el control y cerrar sesiones de Claude Code desde la oficina; solo con acceso local y fuera de Docker) y **Nuevo agente** (también en Docker, a través de `npm run codex:bridge`). Lee el aviso en [Privacidad y seguridad](#privacidad-y-seguridad). |
 | `HABBLAUD_CLAUDE_BIN` | `claude` del PATH | El ejecutable de Claude Code que ejecutan la terminal interactiva y Nuevo agente. |
 | `HABBLAUD_REMOTE_ALLOW` | `permissions` | Lo que puede hacer el [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes): `permissions`, `messages`, `terminal`, `spawn` (separados por comas) o `none`. Las demás `HABBLAUD_REMOTE_*`, salvo `HABBLAUD_REMOTE_TRUST_PROXY`, las escribe `npm run remote:setup`. |
-| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Solo en modo Node, se pone a mano: direcciones IP exactas (separadas por comas) de los proxies inversos delante del puerto remoto, cuyos `X-Forwarded-For` y `X-Forwarded-Proto` cuentan. Ver [Detrás de un proxy inverso](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes). |
+| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Solo en modo Node, se pone a mano: direcciones IP exactas (separadas por comas) de los proxies inversos delante del puerto remoto que ponen ellos mismos `X-Forwarded-For` y `X-Forwarded-Proto`; esos encabezados solo cuentan si vienen de ellos. Ver [Detrás de un proxy inverso](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes). |
 | `HABBLAUD_MENSAGENS` | activados (con la terminal) | `0` desactiva solo los mensajes desde la oficina (el cuadro en la terminal y en los detalles del agente). |
 | `HABBLAUD_CODEX` | activado | `0` desactiva Codex en la oficina. |
 | `HABBLAUD_CODEX_DIRS` | detección automática | Carpetas de Codex, separadas por comas (en lugar de `~/.codex*` y `CODEX_HOME`). |

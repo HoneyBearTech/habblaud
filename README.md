@@ -297,10 +297,13 @@ Install a certificate › CA certificate), checking the fingerprint the setup sh
 - **Behind a reverse proxy** (Node mode only): every visitor seems to come from the proxy's address and shares one
   brake. `HABBLAUD_REMOTE_TRUST_PROXY=<the proxy's IP>` (set by hand; several separated by commas) makes Habblaud
   read the visitor's address from `X-Forwarded-For`, and makes the sign-in cookie HTTPS-only (`Secure`) when the
-  proxy reports `X-Forwarded-Proto: https`, but only on requests that come straight from that address. List only
-  the proxy's exact address as Habblaud sees it: whoever can send through a listed address can choose the address
-  the brake sees, and `127.0.0.1` trusts every program on this computer that connects to the remote port. The
-  server log lists the trusted proxies and warns about entries that aren't IP addresses. Docker ignores it.
+  proxy reports `X-Forwarded-Proto: https`, but only on requests that come straight from that address. The proxy
+  must add the visitor's address to `X-Forwarded-For` (or replace the header) and set `X-Forwarded-Proto` itself; a
+  proxy that passes those headers on from the visitor unchanged must not be listed. List only the proxy's exact
+  address as Habblaud sees it (link-local addresses, `fe80::/10`, and addresses with a zone aren't accepted):
+  whoever can send through a listed address can choose the address the brake sees, and `127.0.0.1` trusts every
+  program on this computer that connects to the remote port. The server log lists the trusted proxies and warns
+  about entries it ignores. Docker ignores it.
 - **IP changed?** `docker:up` re-issues the server certificate when the new IP is missing or when it's 30 days from
   expiring, with the same CA (the phone keeps trusting it); the server swaps the certificate without restarting.
 - **Turn off:** `npm run remote:setup -- --off` and `npm run docker:up`.
@@ -845,7 +848,7 @@ Everything works without configuring anything. If you need to adjust something, 
 | `HABBLAUD_PTY` | off | `1` turns on the interactive terminal (open, take over and end Claude Code sessions from the office; local access only and outside Docker) and **New agent** (also in Docker, through `npm run codex:bridge`). Read the warning in [Privacy and security](#privacy-and-security). |
 | `HABBLAUD_CLAUDE_BIN` | `claude` from PATH | The Claude Code executable that the interactive terminal and New agent run. |
 | `HABBLAUD_REMOTE_ALLOW` | `permissions` | What the [phone with login](#phone-with-login-and-https-approving-requests) can do: `permissions`, `messages`, `terminal`, `spawn` (comma-separated) or `none`. The other `HABBLAUD_REMOTE_*`, except `HABBLAUD_REMOTE_TRUST_PROXY`, are written by `npm run remote:setup`. |
-| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Node mode only, set by hand: exact IP addresses (comma-separated) of reverse proxies in front of the remote port, whose `X-Forwarded-For` and `X-Forwarded-Proto` count. See [Behind a reverse proxy](#phone-with-login-and-https-approving-requests). |
+| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Node mode only, set by hand: exact IP addresses (comma-separated) of reverse proxies in front of the remote port that set `X-Forwarded-For` and `X-Forwarded-Proto` themselves; those headers count only from them. See [Behind a reverse proxy](#phone-with-login-and-https-approving-requests). |
 | `HABBLAUD_MENSAGENS` | on (with the terminal) | `0` turns off only messages from the office (the box in the terminal and in the agent's details). |
 | `HABBLAUD_CODEX` | on | `0` turns off Codex in the office. |
 | `HABBLAUD_CODEX_DIRS` | automatic detection | Codex folders, comma-separated (instead of `~/.codex*` and `CODEX_HOME`). |
