@@ -18,7 +18,7 @@
 // (in Codex the terminal only asks for the approval after the hook finishes, so it is never answered there while it
 // waits).
 import { randomBytes } from 'node:crypto';
-import { describeTool, maskSecrets, truncate } from '../../shared/activity';
+import { describeTool, maskedCut, truncate } from '../../shared/activity';
 import { ANSWER_OTHER_MAX, answerSummary, ASK_TOOL, checkAnswers } from '../../shared/answers';
 import type { Activity, AgentInfo, PermissionAnswer, PermissionDecision, PermissionRequestInfo, PermissionSuggestionInfo } from '../../shared/types';
 import { errMsg, log } from '../log';
@@ -232,7 +232,8 @@ function ruleText(raw: unknown): string | undefined {
   const tool = shortStr(r?.toolName, 200);
   if (!tool) return undefined;
   const content = typeof r?.ruleContent === 'string' && r.ruleContent.trim() ? r.ruleContent : undefined;
-  return truncate(maskSecrets(content ? `${tool}(${content})` : tool), RULE_MAX);
+  // Tool and content masked apart (a rule over the masking ceiling with no blank keeps its tool: "Bash(***)").
+  return truncate(content ? `${maskedCut(tool)}(${maskedCut(content)})` : maskedCut(tool), RULE_MAX);
 }
 
 /**
@@ -587,7 +588,7 @@ export class PermissionRegistry {
     }
     const main = office.list().find((a) => a.kind === 'main' && ownHookAgent(a) && a.sessionId === sessionId && a.status !== 'offline');
     if (!main) return undefined;
-    return agentId ? { id: main.id, subagent: agentType ?? tr('subagent') } : { id: main.id };
+    return agentId ? { id: main.id, subagent: (agentType ? maskedCut(agentType, 40) : '') || tr('subagent') } : { id: main.id };
   }
 
   /**
@@ -605,7 +606,7 @@ export class PermissionRegistry {
     if (own) return { id: own.id };
     const main = find(sessionId);
     if (!main) return undefined;
-    return sub ? { id: main.id, subagent: agentType ?? tr('subagent') } : { id: main.id };
+    return sub ? { id: main.id, subagent: (agentType ? maskedCut(agentType, 40) : '') || tr('subagent') } : { id: main.id };
   }
 
   private queueOf(p: Pending): { queued?: number } {

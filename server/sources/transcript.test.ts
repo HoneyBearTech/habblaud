@@ -141,6 +141,35 @@ describe('parseLine — titles, tasks and numbers', () => {
     expect(titleOf(s)).toBe('Store');
   });
 
+  it('secrets masked before the cut: tasks, the first line of an error, the last prompt and the title', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const s = createTranscriptState();
+    const r = feed(s, [
+      L.prompt(`${' '.repeat(990)}${tok}`),
+      L.assistant([L.tool('t1', 'TodoWrite', { todos: [{ content: `Test with GITHUB_TOKEN=${tok}`, status: 'pending', activeForm: `Testing ${tok}` }] })]),
+      L.assistant([L.tool('a', 'Bash', { command: 'npm test' })]),
+      L.result('a', `Error: ${'x'.repeat(120)} ${tok}`, { error: true }),
+    ]);
+    expect(s.tasks).toEqual([{ id: '1', title: 'Test with GITHUB_TOKEN=***', status: 'pending', activeForm: 'Testing gh*_***' }]);
+    const error = acts(r).find((x) => x.activity.kind === 'error');
+    expect(error?.activity.detail).toBe(`Error: ${'x'.repeat(120)} gh*_***`);
+    expect(s.lastPrompt).toBe('gh*_***');
+    feed(s, [L.raw('last-prompt', { lastPrompt: `${' '.repeat(990)}deploy ${tok}` })]);
+    expect(s.lastPrompt).toBe('deploy gh*_***');
+    expect(titleOf(s)).toBe('deploy gh*_***');
+    feed(s, [L.raw('custom-title', { customTitle: `Deploy with ${tok}` })]);
+    expect(titleOf(s)).toBe('Deploy with gh*_***');
+    const s2 = createTranscriptState();
+    feed(s2, [
+      L.assistant([L.tool('c1', 'TaskCreate', { subject: `Run with ${tok}`, activeForm: `Running with ${tok}` })]),
+      L.result('c1', 'Task #7 created successfully', { toolUseResult: { task: { id: '7', subject: 'x' } } }),
+    ]);
+    expect(s2.tasks[0]).toMatchObject({ title: 'Run with gh*_***', activeForm: 'Running with gh*_***' });
+    feed(s2, [L.assistant([L.tool('u1', 'TaskUpdate', { taskId: '7', subject: `Run again with ${tok}`, activeForm: `Running again with ${tok}` })])]);
+    expect(JSON.stringify(s2.tasks)).not.toContain('ghp_A');
+    expect(s2.tasks[0]).toMatchObject({ title: 'Run again with gh*_***', activeForm: 'Running again with gh*_***' });
+  });
+
   it('TodoWrite replaces the list; TaskCreate/TaskUpdate edit it (id coming from the result)', () => {
     const s = createTranscriptState();
     feed(s, [

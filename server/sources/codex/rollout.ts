@@ -15,7 +15,7 @@
 // added again).
 // Unknown line types are ignored; an invalid line never brings the read down.
 import { fileURLToPath } from 'node:url';
-import { describePrompt, describeTool, maskSecrets, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
+import { describePrompt, describeTool, maskedCut, scanHead, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
 import type { GitHubEvent } from '../../../shared/github';
 import type { AccountUsage, Activity, AgentStats, TaskItem, TaskStatus, UsageWindow } from '../../../shared/types';
 import { detectGitHubResult, githubCallOf } from '../github';
@@ -121,8 +121,8 @@ export function parseSessionMeta(payload: Rec, at?: number): RolloutMeta {
   if (parent && isThreadId(parent) && parent !== id) meta.parentThreadId = parent;
   const nickname = str(src.spawn ? looseGet(src.spawn, 'agent_nickname') : undefined) ?? str(payload.agent_nickname);
   const role = str(src.spawn ? (looseGet(src.spawn, 'agent_role') ?? looseGet(src.spawn, 'agent_type')) : undefined) ?? str(payload.agent_role);
-  if (nickname) meta.agentNickname = truncate(nickname, 40);
-  if (role) meta.agentRole = truncate(role, 40);
+  if (nickname) meta.agentNickname = maskedCut(nickname, 40);
+  if (role) meta.agentRole = maskedCut(role, 40);
   return meta;
 }
 
@@ -185,7 +185,7 @@ export function commandText(cmd: unknown): string {
 /** Files touched by an apply_patch patch ("*** Add File: x", "*** Update File: y", "*** Delete File: z"). */
 export function patchFiles(patch: string): Array<{ path: string; kind: 'add' | 'update' | 'delete' }> {
   const out: Array<{ path: string; kind: 'add' | 'update' | 'delete' }> = [];
-  for (const m of patch.slice(0, 200_000).matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)) {
+  for (const m of scanHead(patch, 200_000).matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)) {
     out.push({ path: m[2].trim(), kind: m[1].toLowerCase() as 'add' | 'update' | 'delete' });
   }
   return out;
@@ -290,7 +290,7 @@ export function deliveredMessage(line: Rec): { id?: string; text: string } | und
 
 /** Activity of an instruction received by Codex: "Received “…”" (kind 'prompt', the basis of "Done in X"). */
 export function describeCodexPrompt(text: string): ActivityDescription {
-  const shown = truncate(maskSecrets(text.slice(0, 1_000)), 34);
+  const shown = maskedCut(text, 34);
   return { ...describePrompt(text), text: truncate(tr('Received “{0}”', [shown]), 46) };
 }
 
@@ -305,7 +305,7 @@ export function planTasks(args: Rec): TaskItem[] | undefined {
     const title = str(p?.step);
     if (!p || !title) return;
     const status = typeof p.status === 'string' && PLAN_STATUS.has(p.status) ? (p.status as TaskStatus) : 'pending';
-    out.push({ id: String(i + 1), title: truncate(maskSecrets(title.slice(0, 480)), 120), status });
+    out.push({ id: String(i + 1), title: maskedCut(title, 120), status });
   });
   return out;
 }
@@ -336,7 +336,7 @@ export function describeCodexTool(rawName: string, input: Rec, namespace?: strin
       if (!first) return { desc: describeTool('Edit', {}), tool: 'Edit' };
       const tool = first.kind === 'add' ? 'Write' : 'Edit';
       const desc = describeTool(tool, { file_path: first.path });
-      if (files.length > 1) desc.detail = truncate(files.map((f) => f.path).join(', '), 300);
+      if (files.length > 1) desc.detail = maskedCut(files.map((f) => f.path).join(', '), 300);
       return { desc, tool };
     }
     case 'exec':
@@ -354,7 +354,7 @@ export function describeCodexTool(rawName: string, input: Rec, namespace?: strin
     case 'spawn_agent':
     case 'Agent': {
       const prompt = str(input.message) ?? str(input.prompt) ?? str(input.task);
-      return { desc: describeTool('Agent', { description: prompt ? truncate(prompt, 60) : undefined, subagent_type: input.agent_type }), tool: 'Agent' };
+      return { desc: describeTool('Agent', { description: prompt ? maskedCut(prompt, 60) : undefined, subagent_type: input.agent_type }), tool: 'Agent' };
     }
     case 'wait':
     case 'wait_agent':
@@ -483,9 +483,10 @@ function outputOf(raw: unknown): { text: string; exitCode?: number } {
   return { text: '' };
 }
 
+/** First non-empty line (error detail), masked before the cut (see `maskedCut`). */
 function firstLine(s: string, max = 140): string | undefined {
   const line = s.split('\n').find((l) => l.trim());
-  return line ? truncate(line, max) : undefined;
+  return line ? maskedCut(line, max) : undefined;
 }
 
 class RolloutLineParser {
@@ -680,7 +681,7 @@ class RolloutLineParser {
     const text = promptText(raw) || (images ? tr('[image]') : '');
     if (!text) return;
     if (this.s.title === undefined) {
-      this.s.title = truncate(maskSecrets(text.slice(0, 1_000)), TITLE_MAX);
+      this.s.title = maskedCut(text, TITLE_MAX);
       this.changed();
     }
     this.push(describeCodexPrompt(text), { key });

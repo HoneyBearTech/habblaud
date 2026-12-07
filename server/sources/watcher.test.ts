@@ -236,6 +236,40 @@ describe('ClaudeWatcher', () => {
     expect(c.agent('sess-a:f1')).toBeUndefined();
   });
 
+  it('masks secrets in the session title from custom-title.json and in subagent titles', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const sessionDir = c.transcript('sess-a').replace(/\.jsonl$/, '');
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(join(sessionDir, 'custom-title.json'), JSON.stringify({ customTitle: `Deploy with ${tok}` }));
+    const mainId = bootWithSession();
+    expect(c.agent(mainId)!.title).toBe('Deploy with gh*_***');
+    appendLines(c.transcript('sess-a'), [L.assistant([L.tool('toolu_s', 'Agent', { description: `Check ${tok}`, subagent_type: 'Explore', prompt: 'x' })])]);
+    c.subFile('sess-a', 's1', { agentType: 'Explore', description: `Check ${tok}`, toolUseId: 'toolu_s', requestShape: 'foreground' }, [L.prompt('Started', { agentId: 's1' })]);
+    c.subFile('sess-a', 'w1', { agentType: 'workflow-subagent', requestShape: 'foreground' }, [L.prompt('Task', { agentId: 'w1' })], 'wf_9');
+    writeLines(join(c.dir, 'projects', encodeCwd(CWD), 'sess-a', 'subagents', 'workflows', 'wf_9', 'journal.jsonl'), [
+      JSON.stringify({ type: 'started', agentId: 'w1', label: `label ${tok}` }),
+    ]);
+    c.poll();
+    expect(c.agent('sess-a:s1')!.title).toBe('Check gh*_***');
+    expect(c.agent('sess-a:w1')!.title).toBe('label gh*_***');
+    expect(JSON.stringify(c.agents())).not.toContain('ghp_A');
+  });
+
+  it('masks a custom subagent type in the role and the branch shown in the drawer', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    writeLines(c.transcript('sess-a'), [
+      L.raw('ai-title', { aiTitle: 'Shopping cart' }),
+      L.prompt('Fix the cart total', { at: c.now() - 5000, gitBranch: `feat/${tok}` }),
+    ]);
+    c.openSession(100, 'sess-a');
+    c.watcher.boot();
+    expect(c.agent('.claude:100')!.gitBranch).toBe('feat/gh*_***');
+    c.subFile('sess-a', 'k1', { agentType: `custom-${tok}`, description: 'Check', requestShape: 'foreground' }, [L.prompt('Started', { agentId: 'k1' })]);
+    c.poll();
+    expect(c.agent('sess-a:k1')!.role).toBe('custom-gh*_***');
+    expect(JSON.stringify(c.agents())).not.toContain('ghp_A');
+  });
+
   it('background subagent: the launch does not complete it; the notification does', () => {
     bootWithSession();
     appendLines(c.transcript('sess-a'), [

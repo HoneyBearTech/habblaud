@@ -258,3 +258,65 @@ describe('pathFromUri', () => {
     expect(pathFromUri('file:///home/user/a%2Fb.png')).toBe('/home/user/a/b.png');
   });
 });
+
+describe('secrets masked before any cut', () => {
+  const tok = `ghp_${'A'.repeat(36)}`;
+  const LEAK = 'ghp_A';
+  const shownOf = (results: CodexLineResult[]) => results.flatMap((r) => r.activities.map((a) => a.activity));
+
+  it('prompt (text, detail) and session title: a token across the old 1000-character cut', () => {
+    const text = `Key:${' '.repeat(986)}${tok} rest`;
+    const { results, state } = feed([R.meta(T), R.taskStarted('t1'), R.user(T, 't1', 'u1', text)]);
+    const prompt = shownOf(results).find((a) => a.kind === 'prompt')!;
+    expect(prompt.text).toBe('Received “Key: gh*_*** rest”');
+    expect(prompt.detail).toBe('Key: gh*_*** rest');
+    expect(state.title).toBe('Key: gh*_*** rest');
+    expect(JSON.stringify({ results, title: state.title })).not.toContain(LEAK);
+  });
+
+  it('plan steps: a token across the old 480-character cut', () => {
+    const { state } = feed([R.meta(T), R.functionCall('p1', 'update_plan', { plan: [{ step: `${' '.repeat(470)}${tok}`, status: 'pending' }] })]);
+    expect(state.tasks.map((t) => t.title)).toEqual(['gh*_***']);
+  });
+
+  it('subagent prompt: a long token across the old 60-character cut', () => {
+    // Built in parts: a three-part token cut after its second part no longer looks like one.
+    const jwt = `${'ey'}J${'a'.repeat(20)}.${'b'.repeat(245)}.${'c'.repeat(30)}`;
+    const prompt = `Use ${jwt} now`;
+    const direct = describeCodexTool('spawn_agent', { message: prompt }).desc;
+    expect(direct.text).toBe('Delegating: Use eyJ*** now');
+    const { results } = feed([R.meta(T), R.functionCall('s1', 'spawn_agent', { message: prompt })]);
+    expect(shownOf(results).map((a) => a.text)).toEqual(['Delegating: Use eyJ*** now']);
+    expect(JSON.stringify([direct, results])).not.toContain('eyJa');
+  });
+
+  it('error line: a token across the old 140-character cut', () => {
+    const { results } = feed([R.command(T, 't', 'c1', 'npm run deploy', { exit: 1, output: `Error: ${'x'.repeat(120)} ${tok}\nline 2` })]);
+    const error = shownOf(results).find((a) => a.kind === 'error')!;
+    expect(error.detail).toBe(`Error: ${'x'.repeat(120)} gh*_***`);
+  });
+
+  it('apply_patch with several files: the list of files in the detail is masked', () => {
+    const patch = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', '-a', '+b', `*** Add File: /p/src/${tok}.ts`, '+x', '*** End Patch'].join('\n');
+    const { desc } = describeCodexTool('apply_patch', { input: patch });
+    expect(desc.detail).toBe('/p/src/app.ts, /p/src/gh*_***.ts');
+  });
+
+  it('subagent nickname and role, which were not masked', () => {
+    const m = parseSessionMeta({ id: T, source: { subagent: { thread_spawn: { parent_thread_id: threadId(2), agent_nickname: `Kepler ${tok}`, agent_role: `explorer ${tok}` } } } });
+    expect(m).toMatchObject({ agentNickname: 'Kepler gh*_***', agentRole: 'explorer gh*_***' });
+  });
+});
+
+describe('patchFiles: the scan limit', () => {
+  it('a file line cut through by the 200,000-character limit is dropped, not passed on as a fragment', () => {
+    const head = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', `+${'x'.repeat(199_900)}`].join('\n');
+    const cut = `${head}\n*** Add File: /p/src/${'n'.repeat(200)}.ts\n+y\n*** End Patch`;
+    expect(head.length).toBeLessThan(200_000);
+    expect(cut.length).toBeGreaterThan(200_100);
+    expect(patchFiles(cut)).toEqual([{ path: '/p/src/app.ts', kind: 'update' }]);
+    // A file line that ends before the limit stays.
+    const whole = `${head}\n*** Add File: /p/b.ts\n+${'y'.repeat(1_000)}`;
+    expect(patchFiles(whole).map((f) => f.path)).toEqual(['/p/src/app.ts', '/p/b.ts']);
+  });
+});

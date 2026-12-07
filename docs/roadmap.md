@@ -18,13 +18,15 @@
 
 - **Remote login brake per address** (2026-12-07, [PR #27](https://github.com/HoneyBearTech/habblaud/pull/27)): wrong passwords on the phone login are counted per sending address (IPv6 per /64), with an overall ceiling and at most 4 checks at once, so a stranger can't keep the owner locked out; new Node-only setting `HABBLAUD_REMOTE_TRUST_PROXY` for a reverse proxy. From the original project's `4dac45a`.
 
+- **Secrets hidden before text is shortened** (2026-12-07, [PR #28](https://github.com/HoneyBearTech/habblaud/pull/28)): one helper (`maskedCut`) hides secrets in at most 16 KiB and only then shortens, used for every agent tool's displayed text; task, session and sub-agent titles, roles and branch names are now hidden too. From the original project's `1e070c6`, `cf4f16e`, `973a3b7` and the Codex reader commits.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
   1. ~~Local request checks~~: done 2026-12-07 in [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25).
   2. ~~Cache fixes~~: done 2026-12-07 in [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26).
   3. ~~Remote login brake per client address~~: done 2026-12-07 in [PR #27](https://github.com/HoneyBearTech/habblaud/pull/27).
-  4. Mask secrets before cutting text (`1e070c6`, `cf4f16e`, `973a3b7`, and the matching rollout-reader commits). Its tests name the agent tools, so it waits for the edit guard's Habblaud exception.
+  4. ~~Mask secrets before cutting text~~: done 2026-12-07 in [PR #28](https://github.com/HoneyBearTech/habblaud/pull/28) (follow-ups under Open).
   5. Hook proof key for hook events that don't arrive on loopback (`438f4c8`, `1b12ce9`, `2842cdc`, `fc38249`). Same wait.
   - Maybe later: web push, plain-language permission cards, replying from the office, Windows and WSL support, the service installer, drawing performance work.
   - Skip: the original project's new agent sources (they clash with this fork's own) and its Windows CI leg (workflows aren't changed by jobs).
@@ -59,3 +61,9 @@
 - **Copilot credits from other places:** editor and website use isn't in the CLI session files, so the count covers this computer's CLI sessions only.
 - **Copilot subagents** as separate characters: their events live inside the main session's file, and the layout isn't confirmed yet.
 - **Docker single-file mount:** check whether Copilot replaces `open-sessions-state.json` (new inode) or rewrites it in place. If it replaces it, the container's copy goes stale. The source already treats the file as a hint.
+- **Secret masking follow-ups** (from PR #28's review; small, for a later job):
+  - The hook scripts cut a very long argument at 8000 characters before the server can hide anything; cutting at a blank there broke card matching, so it was left as it was.
+  - A GitHub release link right at the 200,000-character scan limit is skipped rather than half-read.
+  - The listened-to host is checked outside the 16 KiB ceiling.
+  - A few rarer secret forms aren't recognised yet (as before this change).
+  - Not hidden today, and not in the original project either: error texts from sending messages (`server/messages/`) and final answers in deliveries. Needs a decision.

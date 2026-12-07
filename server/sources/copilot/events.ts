@@ -14,7 +14,7 @@
 // added again), as in Codex.
 // `session.shutdown` = the session ended (the character leaves). Unknown types, invalid lines and missing fields are
 // ignored; nothing here ever brings the read down.
-import { describeCommand, describePrompt, describeTool, maskSecrets, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
+import { describeCommand, describePrompt, describeTool, maskedCut, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
 import type { Activity, AgentStats } from '../../../shared/types';
 import type { ParsedActivity } from '../transcript';
 import { tr } from '../../../shared/i18n';
@@ -51,7 +51,7 @@ const MAX_TRACKED = 256;
 
 /** Activity of a prompt received by Copilot: "Received “…”" (kind 'prompt', the basis of "Done in X"). */
 export function describeCopilotPrompt(text: string): ActivityDescription {
-  const shown = truncate(maskSecrets(text.slice(0, 1_000)), 34);
+  const shown = maskedCut(text, 34);
   return { ...describePrompt(text), text: truncate(tr('Received “{0}”', [shown]), 46) };
 }
 
@@ -98,7 +98,7 @@ export function describeCopilotTool(rawName: string, args: Rec): { desc: Activit
     case 'web_search':
       return { desc: describeTool('WebSearch', { query: args.query }), tool: 'WebSearch' };
     case 'task':
-      return { desc: describeTool('Agent', { description: str(args.description) ? truncate(String(args.description), 60) : undefined }), tool: 'Agent' };
+      return { desc: describeTool('Agent', { description: str(args.description) ? maskedCut(String(args.description), 60) : undefined }), tool: 'Agent' };
     default:
       return { desc: describeTool(name || 'tool', args), tool: name || 'tool' };
   }
@@ -275,7 +275,7 @@ class EventLineParser {
         const requests = Array.isArray(d.toolRequests) ? d.toolRequests : [];
         this.s.finalAnswer = requests.length === 0;
         const text = str(d.content);
-        if (text) this.push(SPECIAL.respond(text), { key: this.key(':m') });
+        if (text) this.push(SPECIAL.respond(maskedCut(text)), { key: this.key(':m') });
         return;
       }
       case 'assistant.turn_end':
@@ -303,7 +303,7 @@ class EventLineParser {
         this.s.statusAt = this.at;
         const desc = SPECIAL.waiting(why);
         const detail = permissionDetail(req);
-        if (detail) desc.detail = truncate(maskSecrets(detail.slice(0, 1_200)), 300);
+        if (detail) desc.detail = maskedCut(detail, 300);
         // History only: the "Needs you" line comes from the status (the office puts it up while waiting and, when the
         // wait ends, brings back what it was doing), as for Codex.
         this.push(desc, { key: this.key(':p'), current: false });
@@ -362,7 +362,7 @@ class EventLineParser {
     this.s.finalAnswer = false;
     this.setBusy(true);
     if (this.s.title === undefined) {
-      this.s.title = truncate(maskSecrets(text.slice(0, 1_000)), TITLE_MAX);
+      this.s.title = maskedCut(text, TITLE_MAX);
       this.changed();
     }
     this.push(describeCopilotPrompt(text), { key: this.key(':u') });
@@ -387,7 +387,7 @@ class EventLineParser {
     if (d.success !== false) return;
     const detail = str(rec(d.error)?.message) ?? str(rec(d.result)?.content);
     const line = detail?.split('\n').find((l) => l.trim());
-    this.push(SPECIAL.error(tool, line ? truncate(line, 140) : undefined), { key: `${callId ?? this.key()}:e`, tool, current: false });
+    this.push(SPECIAL.error(tool, line ? maskedCut(line, 140) : undefined), { key: `${callId ?? this.key()}:e`, tool, current: false });
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pb, pbTime, stepRow, T, trajectoryBlob } from '../../test/antigravity-fixtures';
-import { conversationState, decodeStep, decodeTrajectory, describeAntigravityPrompt, describeAntigravityTool, fileUriPath, readMessage } from './steps';
+import { conversationState, decodeStep, decodeTrajectory, describeAntigravityPrompt, describeAntigravityTool, fileUriPath, maskedPrompt, readMessage } from './steps';
 
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
 
@@ -126,6 +126,16 @@ describe('conversation state', () => {
     }
     const desc = describeAntigravityPrompt(`${' '.repeat(990)}${token}`);
     expect(`${desc.text} ${desc.detail ?? ''}`).not.toMatch(/gh[p]_[a-z]/);
+  });
+
+  it('the prompt is masked with its lines kept, then read as one line', () => {
+    const token = 'gh' + 'p_' + 'abcdefghijklmnopqrstuvwxyz0123456789';
+    // A header value ends at its line: the next line is not swallowed by the mask.
+    expect(maskedPrompt('Authorization: Bearer abcdef123456\nthen run the tests')).toBe('Authorization: *** then run the tests');
+    expect(maskedPrompt(`  first line\n\n  key ${token}\n`)).toBe('first line key gh*_***');
+    const st = conversationState([stepRow({ idx: 0, type: T.prompt, at: T0, prompt: 'Authorization: Bearer abcdef123456\nthen run the tests' })], {}, 'k');
+    expect(st.title).toBe('Authorization: *** then run the tests');
+    expect(JSON.stringify(st.activities)).not.toContain('abcdef');
   });
 });
 

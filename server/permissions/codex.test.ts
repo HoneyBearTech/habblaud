@@ -180,4 +180,38 @@ describe('codexToolView: Codex tool names', () => {
     expect(secret.title).not.toContain('abcdef');
     expect(secret.input).not.toContain('abcdef1234567890abcdef');
   });
+
+  it('masks before cutting: a token across the old cut does not show up split in a network or patch card', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const net = codexToolView('Bash', { command: 'curl https://api.example.dev', description: `network-access x${' '.repeat(340)}${tok}` });
+    expect(net.text).toBe('Access the network: x gh*_***');
+    expect(JSON.stringify(net)).not.toContain('ghp_A');
+    const patch = ['*** Begin Patch', `*** Update File: /p/src/${' '.repeat(355)}${tok}.ts`, '@@', '-a', '+b', '*** End Patch'].join('\n');
+    const v = codexToolView('apply_patch', { command: patch }, '/p');
+    expect(v.text).toBe('Editing gh*_***.ts');
+    expect(JSON.stringify(v)).not.toContain('ghp_A');
+    // The command heuristic reads only the first 8000 characters.
+    expect(JSON.stringify(codexToolView('Bash', { command: `${' '.repeat(7980)}grep ${tok}` }))).not.toContain('ghp_A');
+  });
+
+  it('write_stdin: the keys are masked before their quotes and line breaks are made visible', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const quoted = codexToolView('write_stdin', { session_id: 7, chars: 'password: "hunter2hunter2"\n' });
+    expect(quoted.input).toContain('***');
+    expect(quoted.input).toMatch(/\\n$/);
+    const lines = codexToolView('write_stdin', { session_id: 7, chars: `export A=1\n${tok}\n` });
+    expect(lines.input).toBe('export A=1\\ngh*_***\\n');
+    // A token across the old 2000-character cut.
+    const long = codexToolView('write_stdin', { session_id: 7, chars: `${'y '.repeat(990)}${tok}` });
+    expect(long.input).not.toContain('ghp_A');
+    for (const v of [quoted, lines, long]) expect(JSON.stringify(v)).not.toMatch(/hunter2|ghp_A/);
+  });
+});
+
+describe('patchFiles (approval card): the scan limit', () => {
+  it('a file line cut through by the 200,000-character limit is dropped', () => {
+    const head = ['*** Begin Patch', '*** Update File: /p/src/app.ts', '@@', `+${'x'.repeat(199_900)}`].join('\n');
+    const cut = `${head}\n*** Add File: /p/src/${'n'.repeat(200)}.ts\n+y\n*** End Patch`;
+    expect(patchFiles(cut)).toEqual([{ op: 'Update', path: '/p/src/app.ts' }]);
+  });
 });

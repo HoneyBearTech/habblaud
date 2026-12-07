@@ -251,6 +251,10 @@ describe('Codex hook.mjs (functions)', () => {
     expect(Object.keys(body).sort()).toEqual(['account', 'agent_id', 'agent_type', 'codexHome', 'cwd', 'provider', 'session_id', 'timeout_ms', 'tool_input', 'tool_name', 'turn_id']);
     expect(body).toMatchObject({ provider: 'codex', account: '.codex', codexHome: '/u/.codex', session_id: CODEX_THREAD, tool_name: 'Bash', timeout_ms: 25_000 });
     expect((body.tool_input as { command: string }).command.length).toBe(8_000);
+    // A long command is sent as its exact first characters (the card must match the transcript).
+    const command = `printf '%s' ${'a'.repeat(10_000)}`;
+    const exact = hook.permissionBody(permission({ tool_input: { command } }), '.codex', '/u/.codex', 25_000);
+    expect((exact.tool_input as { command: string }).command).toBe(command.slice(0, 8_000));
     expect(JSON.stringify(hook.eventBody(codexEvent('Stop'), '.codex', '/u/.codex'))).toContain('"hook_event_name":"Stop"');
   });
 

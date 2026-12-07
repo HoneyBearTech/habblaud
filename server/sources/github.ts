@@ -8,7 +8,7 @@
 // - CI in the background: the exit code of the completion notification, when it is gh's own.
 // Only success counts (no party for a command that failed); when in doubt, no event.
 // Pure: the parser (transcript.ts) keeps the calls and emits the 'github' signal.
-import { basename, shellWords } from '../../shared/activity';
+import { basename, maskedCut, scanHead, shellWords } from '../../shared/activity';
 import type { GitHubEvent } from '../../shared/github';
 import { notificationOutcome } from './shells';
 
@@ -293,14 +293,14 @@ function conclusion(c: unknown): 'passed' | 'failed' | undefined {
 /** Workflow name without the "owner/repo#N" suffix from the header. */
 function workflowName(s: string): string | undefined {
   const w = s.replace(/\s+[\w.-]+\/[\w.-]+#\d+$/, '').trim();
-  return w ? w.slice(0, 40) : undefined;
+  return w ? maskedCut(w, 40) : undefined;
 }
 
 /** PR checks (gh pr checks): failed if any failed; passed if all passed and nothing is pending. */
 function aggregateChecks(states: Array<{ name?: string; state: string }>): CiRead {
   if (!states.length) return undefined;
   const failed = states.find((s) => /^(fail|failure|error|timed_out|startup_failure)$/i.test(s.state));
-  if (failed) return failed.name ? { result: 'failed', workflow: failed.name.slice(0, 40) } : { result: 'failed' };
+  if (failed) return failed.name ? { result: 'failed', workflow: maskedCut(failed.name, 40) } : { result: 'failed' };
   if (states.some((s) => PENDING.test(s.state))) return 'pending';
   return states.some((s) => /^(pass|success)$/i.test(s.state)) ? { result: 'passed' } : undefined;
 }
@@ -322,7 +322,7 @@ function ciFromJson(j: unknown): CiRead {
   if (run && (o.status === undefined || o.status === 'completed')) {
     const r: CiResult = { result: run };
     if (branch) r.branch = branch;
-    if (wf) r.workflow = wf.slice(0, 40);
+    if (wf) r.workflow = maskedCut(wf, 40);
     return r;
   }
   if (typeof o.status === 'string' && PENDING.test(o.status)) return 'pending';
@@ -362,7 +362,7 @@ function ciFromText(text: string, ops: readonly Op[]): CiRead {
     }
     const d = RUN_DONE.exec(text);
     const c = d ? conclusion(d[2]) : undefined;
-    if (d && c) return { result: c, workflow: d[1].slice(0, 40) };
+    if (d && c) return { result: c, workflow: maskedCut(d[1], 40) };
   }
   // whole JSON (MCP, --json) or one line of JSON (gh ... --json with an object --jq)
   const whole = parseJson(text);
@@ -457,7 +457,7 @@ export function detectGitHubResult(
 ): GitHubEvent | undefined {
   let text = textOf(r.content);
   if (!text && typeof r.tur.stdout === 'string') text = `${r.tur.stdout}\n${typeof r.tur.stderr === 'string' ? r.tur.stderr : ''}`;
-  text = text.slice(0, 200_000);
+  text = scanHead(text, 200_000);
   const ops = call.ops;
   if (call.tool !== 'Bash') return mcpEvent(call, text, r.isError, r.branch);
 
@@ -479,7 +479,7 @@ export function detectGitHubResult(
   }
   if (ops.includes('release_create') && !call.draft && !r.isError) {
     const m = RELEASE_URL.exec(text);
-    if (m && !m[2].startsWith('untagged-')) return { kind: 'release', tag: safeDecode(m[2]).slice(0, 60), repo: m[1], url: m[0] };
+    if (m && !m[2].startsWith('untagged-')) return { kind: 'release', tag: maskedCut(safeDecode(m[2]), 60), repo: m[1], url: m[0] };
   }
   if (ops.some((o) => o === 'run_watch' || o === 'run_view' || o === 'pr_checks')) {
     // error without "Exit code N" (blocked, refused, interrupted): gh did not even run

@@ -28,6 +28,13 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
   `HABBLAUD_REMOTE_TRUST_PROXY=<the proxy's IP>` makes Habblaud read the visitor's address from `X-Forwarded-For` and
   makes the sign-in cookie HTTPS-only when the proxy reports HTTPS, only for requests that come straight from that
   address. In Docker every visitor still shares one brake.
+- **Hidden secrets no longer show half-way.** Tokens, keys and passwords are now hidden before a text is cut to the
+  length shown, not after: before, a token cut in half no longer looked like one, and its beginning could show in the
+  office, the activity feed, task lists and titles. This covers every agent (Claude Code, Codex, Copilot and
+  Antigravity) and also the messages you send from the office, your typed answers, the GitHub room's texts and Codex
+  approval cards. Some texts that were never hidden now are: task titles, session and subagent titles, Codex
+  subagent names and roles, and the fallback "needs you" text. Hiding now looks at up to the first 16 KiB of a text,
+  and two patterns that slowed down badly on long runs of dots and dashes were made fast.
 
 ### Fixed
 

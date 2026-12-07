@@ -157,6 +157,38 @@ describe('Copilot events: tools and tokens', () => {
   });
 });
 
+describe('Copilot events: secrets masked before any cut', () => {
+  const tok = `ghp_${'A'.repeat(36)}`;
+
+  it('prompt (text, detail) and title: a token across the old 1000-character cut', () => {
+    const { state, activities } = feed([E.user(`Key:${' '.repeat(986)}${tok} rest`, T0)]);
+    expect(state.title).toBe('Key: gh*_*** rest');
+    expect(activities[0]).toMatchObject({ text: 'Received “Key: gh*_*** rest”', detail: 'Key: gh*_*** rest' });
+  });
+
+  it('subagent description: a long token across the old 60-character cut', () => {
+    // Built in parts: a three-part token cut after its second part no longer looks like one.
+    const jwt = `${'ey'}J${'a'.repeat(20)}.${'b'.repeat(245)}.${'c'.repeat(30)}`;
+    const d = describeCopilotTool('task', { description: `Use ${jwt} now` }).desc;
+    expect(d.text).toBe('Delegating: Use eyJ*** now');
+    expect(JSON.stringify(d)).not.toContain('eyJa');
+  });
+
+  it('permission detail, error line and reply', () => {
+    const { activities } = feed([
+      E.turnStart(T0),
+      E.permission('r1', { kind: 'shell', fullCommandText: `deploy${' '.repeat(1180)}${tok}` }, T0 + 1),
+      E.toolStart('c1', 'bash', { command: 'npm run deploy' }, T0 + 2),
+      E.toolEnd('c1', T0 + 3, { success: false, content: `Error: ${'x'.repeat(120)} ${tok}\nmore` }),
+      E.message(`${' '.repeat(1190)}${tok}`, T0 + 4),
+    ]);
+    expect(activities.find((a) => a.kind === 'wait')?.detail).toBe('deploy gh*_***');
+    expect(activities.find((a) => a.kind === 'error')?.detail).toBe(`Error: ${'x'.repeat(120)} gh*_***`);
+    expect(activities.find((a) => a.kind === 'respond')?.detail).toBe('gh*_***');
+    expect(JSON.stringify(activities)).not.toContain('ghp_A');
+  });
+});
+
 describe('Copilot events: robustness', () => {
   it('unknown types, broken JSON, missing fields and odd shapes generate nothing and do not throw', () => {
     const s = createCopilotState();

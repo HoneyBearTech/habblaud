@@ -157,6 +157,9 @@ describe('new agent in the background (claude --bg)', () => {
     expect(sessionName('  \n run the tests\nsecond line')).toBe('Habblaud: run the tests');
     expect(sessionName('')).toBe('Habblaud');
     expect(sessionName('x'.repeat(100))).toHaveLength('Habblaud: '.length + 48);
+    // Secrets are masked before the first line is cut: a token across the cut does not show its start.
+    expect(sessionName(`deploy ${'x'.repeat(30)} ghp_${'A'.repeat(36)}\nmore`)).toBe(`Habblaud: deploy ${'x'.repeat(30)} gh*_***`);
+    expect(sessionName(`run with ${'x'.repeat(33)} ghp_${'A'.repeat(36)}`)).not.toContain('ghp_A');
     expect(cliArgs({ folder: '/p', prompt: 'doctor' })).toEqual(['--bg', '-n', 'Habblaud: doctor', '--', 'doctor']);
     expect(cliArgs({ folder: '/p', prompt: '--dangerously-skip-permissions' }).slice(-2)).toEqual(['--', '--dangerously-skip-permissions']);
     expect(cliArgs({ folder: '/p', prompt: '  ' })).toEqual(['--bg', '-n', 'Habblaud']);

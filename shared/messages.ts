@@ -1,6 +1,6 @@
 // Messages from the office (POST /api/messages): what the server, the demo and the page have in common.
 // Pure code: no Node or DOM APIs.
-import { maskSecrets, truncate, type ActivityDescription } from './activity';
+import { maskedCut, type ActivityDescription } from './activity';
 import { tr } from './i18n';
 
 /** Maximum size of a message (characters). */
@@ -15,6 +15,6 @@ const DETAIL_MAX = 300;
  * doesn't mean the agent has read it yet).
  */
 export function describeMessage(text: string): ActivityDescription & { tool: string } {
-  const detail = truncate(maskSecrets(text.slice(0, DETAIL_MAX * 4)), DETAIL_MAX);
+  const detail = maskedCut(text, DETAIL_MAX);
   return { kind: 'communicate', icon: '✉️', text: tr('Message via Habblaud'), tool: MESSAGE_TOOL, ...(detail ? { detail } : {}) };
 }

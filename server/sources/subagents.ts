@@ -3,6 +3,7 @@
 //   <project>/<sessionId>/subagents/workflows/<runId>/agent-<agentId>.jsonl (+ .meta.json, journal.jsonl)
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { maskedCut } from '../../shared/activity';
 import { tr } from '../../shared/i18n';
 
 export interface SubagentFile {
@@ -132,7 +133,7 @@ export function subagentRole(meta: SubagentMeta | undefined, spawnType?: string)
   const t = meta?.agentType ?? spawnType;
   if (!t) return tr('Subagent');
   if (t === 'workflow-subagent') return 'Workflow';
-  return t;
+  return maskedCut(t, 40) || tr('Subagent');
 }
 
 export interface IdleCheck {

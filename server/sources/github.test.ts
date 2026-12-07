@@ -215,6 +215,51 @@ describe('release', () => {
     expect(bash('gh release create v2', 'HTTP 422: Validation Failed', { error: true })).toBeUndefined();
     expect(bash('gh release view v1', 'https://github.com/acme/loja/releases/tag/v1')).toBeUndefined();
   });
+
+  it('a token across the 60-character cut of the tag is masked first', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const ev = bash('gh release create v1', `https://github.com/acme/loja/releases/tag/v1-${'x'.repeat(50)}-${tok}\n`);
+    expect(ev).toMatchObject({ kind: 'release' });
+    expect(ev?.kind === 'release' && ev.tag).toMatch(/^v1-x+-gh\*_\*…$/);
+    expect(JSON.stringify(ev?.kind === 'release' && ev.tag)).not.toContain('ghp_A');
+  });
+});
+
+describe('the 200,000-character scan limit', () => {
+  const filler = 'log line\n'.repeat(22_000);
+  /** Output with `field` starting so that the limit falls `keep` characters into it. */
+  const across = (field: string, keep: number) => `${filler}${'x'.repeat(200_000 - filler.length - 1 - keep)} ${field}\n`;
+
+  it('a release link cut through by the limit is dropped, not read as a shorter tag', () => {
+    const url = 'https://github.com/acme/loja/releases/tag/v1.4.0-with-a-long-name';
+    const cut = across(url, url.indexOf('v1.4.0') + 6);
+    expect(cut.slice(0, 200_000).endsWith('/tag/v1.4.0')).toBe(true);
+    expect(bash('gh release create v1.4.0-with-a-long-name', cut)).toBeUndefined();
+    // Whole before the limit: read as usual.
+    expect(bash('gh release create v1.4.0-with-a-long-name', `${filler}${url}\n${'y'.repeat(1_000)}`)).toMatchObject({ kind: 'release', tag: 'v1.4.0-with-a-long-name' });
+  });
+
+  it('a pull request link cut through by the limit is dropped, not read as another number', () => {
+    const url = 'https://github.com/acme/loja/pull/12345';
+    const cut = across(url, url.length - 3);
+    expect(cut.slice(0, 200_000).endsWith('/pull/12')).toBe(true);
+    expect(bash('gh pr create --fill', cut)).toBeUndefined();
+    expect(bash('gh pr create --fill', `${filler}${url}\n`)).toMatchObject({ kind: 'pr_opened', number: 12345 });
+  });
+});
+
+describe('CI names are masked before the 40-character cut', () => {
+  const tok = `ghp_${'A'.repeat(36)}`;
+  const name = `CI ${'x'.repeat(30)} ${tok}`;
+
+  it('MCP workflow run and gh pr checks', () => {
+    const run = mcp('mcp__github__get_workflow_run', { owner: 'acme', repo: 'loja', run_id: 1 }, JSON.stringify({ name, head_branch: 'main', status: 'completed', conclusion: 'failure' }));
+    expect(run).toMatchObject({ kind: 'ci_failed', branch: 'main' });
+    expect(run?.kind === 'ci_failed' && run.workflow).toMatch(/^CI x+ gh\*_\*/);
+    expect(JSON.stringify(run)).not.toContain('ghp_A');
+    const checks = bash('gh pr checks 2 --json name,bucket', JSON.stringify([{ name, bucket: 'fail' }]));
+    expect(JSON.stringify(checks)).not.toContain('ghp_A');
+  });
 });
 
 describe('in the transcript parser', () => {
