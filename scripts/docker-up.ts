@@ -16,7 +16,12 @@
 //    sessions/, archived_sessions/ and thread-writer-locks/ of each one, read-only, at /codex/<account>/... —
 //    never auth.json, config.toml, shell_snapshots/, history.jsonl, logs or the SQLite files. They go in
 //    HABBLAUD_CODEX_DIRS and, with `provider: 'codex'` and the HOST folder (where `codex queue` runs), in
-//    HABBLAUD_ACCOUNTS.
+//    HABBLAUD_ACCOUNTS. With a Codex account mounted, also the local key of the Codex hook (~/.habblaud/codex-hook.key,
+//    created if missing, after the step 3 migration; only that file, read-only) at /keys/codex-hook.key, with that path
+//    in HABBLAUD_CODEX_HOOK_KEY: in the container, every call of the hook only counts with the proof of that key. On
+//    Linux without Docker Desktop, when your uid isn't the container user's (1000) and the key's group is yours alone,
+//    the key becomes readable by that group (0640) and the container joins it (group_add); otherwise it stays 0600 and
+//    a warning says the container can't read it.
 //    Copilot CLI accounts (COPILOT_HOME or ~/.copilot with session-state/, or HABBLAUD_COPILOT_DIRS; HABBLAUD_COPILOT=0
 //    turns it off): ONLY session-state/ (folder) and open-sessions-state.json (single file, skipped if missing) of
 //    each one, read-only, at /copilot/<account>/... — never config.json, permissions-config.json, session-store.db*,
@@ -57,6 +62,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
 import { detectCodexAccounts, discoverCodexDirs } from '../server/sources/codex/accounts';
+import { HOOK_KEY_ENV, HOOK_KEY_FILE, readHookKey } from '../server/codex/key';
 import { copilotOverrides, CREDIT_LIMIT_ENV, detectCopilotAccounts, discoverCopilotDirs, parseCreditLimit } from '../server/sources/copilot/accounts';
 import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/sources/antigravity/accounts';
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
@@ -100,6 +106,13 @@ export const COPILOT_MOUNTED_FILES = ['open-sessions-state.json'] as const;
 const ANTIGRAVITY_CONTAINER_ROOT = '/antigravity';
 /** The only folder of each Antigravity home that goes into the container (one SQLite database per conversation). */
 export const ANTIGRAVITY_MOUNTED_SUBDIRS = ['conversations'] as const;
+/**
+ * Where the local key of the Codex hook (server/codex/key.ts) shows up in the container. The file name has to be
+ * HOOK_KEY_FILE: the server reads the folder of HABBLAUD_CODEX_HOOK_KEY with readHookKey.
+ */
+export const CONTAINER_HOOK_KEY = posix.join('/keys', HOOK_KEY_FILE);
+/** uid of the image's `node` user (Dockerfile: `USER node`), who reads the mounted key. */
+export const CONTAINER_UID = 1000;
 const DEFAULT_PORT = 4747;
 const HEALTH_TIMEOUT_MS = 120_000;
 /** Image and data volume as Compose names them (`name: habblaud` in docker-compose.yml). */
@@ -475,13 +488,72 @@ export function hostTimeZone(env: NodeJS.ProcessEnv = process.env): string | und
   return tz && /^[A-Za-z0-9_+\-]+(?:\/[A-Za-z0-9_+\-]+)*$/.test(tz) ? tz : undefined;
 }
 
+/** `docker info --format '{{.OperatingSystem}}'` says Docker Desktop (otherwise Docker Engine, e.g. "Ubuntu 24.04 LTS"). */
+export function isDockerDesktop(operatingSystem: string): boolean {
+  return /docker desktop/i.test(operatingSystem);
+}
+
+/**
+ * Does the hook key need to be read by its group (mode 0640, with the container joining that group)? Only with Docker
+ * on Linux without Docker Desktop: there the mounted file keeps its owner from the host, and with another uid the
+ * container's `node` (CONTAINER_UID) can't read a 0600 key. On Docker Desktop, file sharing takes care of the owner.
+ * The group still has to be private (isPrivateGroup).
+ */
+export function keyNeedsGroup(platform: NodeJS.Platform, hostUid: number | undefined, dockerDesktop: boolean): boolean {
+  return platform === 'linux' && !dockerDesktop && hostUid !== undefined && hostUid !== CONTAINER_UID;
+}
+
+/**
+ * Is the group `gid` the user `uid`'s alone (a private group), by the texts of /etc/group and /etc/passwd? No other
+ * member listed and no other user with it as primary group. Only then may the hook key be 0640. A group or user
+ * missing from the files (LDAP, an unreadable file): when in doubt, no.
+ */
+export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string): boolean {
+  const rows = (db: string) => db.split(/\r?\n/).map((l) => l.split(':'));
+  const users = rows(passwdDb).filter((f) => f.length >= 4);
+  const me = users.find((f) => Number(f[2]) === uid)?.[0];
+  const group = rows(groupDb).find((f) => f.length >= 3 && f[2] !== '' && Number(f[2]) === gid);
+  if (!me || !group) return false;
+  const members = (group[3] ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+  if (members.some((m) => m !== me)) return false;
+  return !users.some((f) => f[3] !== '' && Number(f[3]) === gid && Number(f[2]) !== uid);
+}
+
+/**
+ * How the hook key is lent to the container: `mode` of the key on the host and, when the container reads it through
+ * its group, `groupAdd` (that group, for group_add). `gid` = the key's group (or, before it exists, your primary
+ * group). `warning`: the container needs the group and the group isn't yours alone, so the key stays 0600 and the
+ * container can't read it.
+ */
+export function hookKeyAccess(o: {
+  platform: NodeJS.Platform;
+  uid: number | undefined;
+  gid: number | undefined;
+  dockerDesktop: boolean;
+  groupDb: string;
+  passwdDb: string;
+}): { mode: number; groupAdd?: number; warning?: string } {
+  if (!keyNeedsGroup(o.platform, o.uid, o.dockerDesktop)) return { mode: 0o600 };
+  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb)) return { mode: 0o640, groupAdd: o.gid };
+  return {
+    mode: 0o600,
+    warning: tr(
+      "the Codex hook key's group isn't yours alone, so the key stays readable only by you (0600) and the container's user (uid {0}) can't read it: Codex hook events and approvals will be refused in the container. Run docker:up as a user with uid {0}, or with a primary group of your own.",
+      [CONTAINER_UID],
+    ),
+  };
+}
+
 /**
  * `usageDir`: host folder with the usage captured by the statusline tap (already existing; real path),
  * mounted read-only at /usage. `timeZone`: the host's time zone, passed on as TZ. `codex`: mounts of the Codex
  * accounts (planCodexMounts). `copilot`: mounts of the Copilot accounts (planCopilotMounts). `copilotCreditLimit`:
  * HABBLAUD_COPILOT_CREDIT_LIMIT, already checked (copilotCreditLimit): a valid one goes in with Copilot accounts; an
  * invalid one is always written empty, so compose's pass-through of the raw value can't reach the container.
- * `antigravity`: mounts of the Antigravity accounts (planAntigravityMounts).
+ * `antigravity`: mounts of the Antigravity accounts (planAntigravityMounts). `hookKey`: real path, on the host, of
+ * the local key of the Codex hook (only that file), mounted read-only at /keys/codex-hook.key, with that path in
+ * HABBLAUD_CODEX_HOOK_KEY. `hookKeyGid`: the key's group, added to the container's process (group_add) when it only
+ * reads the key through its group (hookKeyAccess).
  */
 export function renderOverride(
   mounts: AccountMount[],
@@ -494,12 +566,15 @@ export function renderOverride(
   copilot: AccountMount[] = [],
   copilotCreditLimit: { limit?: number; invalid?: boolean } = {},
   antigravity: AccountMount[] = [],
+  hookKey?: string,
+  hookKeyGid?: number,
 ): string {
   const env: Array<[string, string]> = [
     ['HABBLAUD_CLAUDE_DIRS', mounts.map((m) => m.mountDir).join(',')],
     ['HABBLAUD_ACCOUNTS', JSON.stringify([...accountsPayload(mounts), ...codexAccountsPayload(codex), ...copilotAccountsPayload(copilot), ...antigravityAccountsPayload(antigravity)])],
   ];
   if (codex.length) env.push(['HABBLAUD_CODEX_DIRS', codex.map((m) => m.mountDir).join(',')]);
+  if (hookKey) env.push([HOOK_KEY_ENV, CONTAINER_HOOK_KEY]);
   if (copilot.length) env.push(['HABBLAUD_COPILOT_DIRS', copilot.map((m) => m.mountDir).join(',')]);
   if (antigravity.length) env.push(['HABBLAUD_ANTIGRAVITY_DIRS', antigravity.map((m) => m.mountDir).join(',')]);
   if (copilotCreditLimit.invalid) env.push([CREDIT_LIMIT_ENV, '']);
@@ -513,6 +588,8 @@ export function renderOverride(
     ...(codex.length ? ['# Codex: ONLY <folder>/sessions, <folder>/archived_sessions and <folder>/thread-writer-locks, read-only.'] : []),
     ...(copilot.length ? ['# Copilot: ONLY <folder>/session-state and <folder>/open-sessions-state.json, read-only.'] : []),
     ...(antigravity.length ? ['# Antigravity: ONLY <folder>/conversations, read-only.'] : []),
+    ...(hookKey ? ['# Codex hook key: ONLY the file ~/.habblaud/codex-hook.key, read-only.'] : []),
+    ...(hookKey && hookKeyGid !== undefined ? ["# group_add: the key's group (mode 0640), so the container's user can read the key from the host."] : []),
     'services:',
     `  ${SERVICE}:`,
     '    environment:',
@@ -520,7 +597,9 @@ export function renderOverride(
   ];
   // Compose merges these ports with the ones in docker-compose.yml.
   if (extraPorts.length) lines.push('    ports:', ...extraPorts.map((p) => `      - ${yamlString(p)}`));
+  if (hookKey && hookKeyGid !== undefined) lines.push('    group_add:', `      - ${yamlString(String(hookKeyGid))}`);
   const binds = [...mounts, ...codex, ...copilot, ...antigravity].flatMap((m) => m.binds);
+  if (hookKey) binds.push({ source: hookKey, target: CONTAINER_HOOK_KEY });
   if (usageDir) binds.push({ source: usageDir, target: CONTAINER_USAGE_DIR });
   // Remote access: ONLY the server certificate's folder (the CA key stays on the host).
   if (remoteTlsDir) binds.push({ source: remoteTlsDir, target: CONTAINER_REMOTE_TLS_DIR });
@@ -696,6 +775,60 @@ function ensureUsageDir(): string | undefined {
   }
 }
 
+/** Text of a system file (/etc/group, /etc/passwd); empty if it can't be read. */
+function readText(file: string): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** Group of the hook key, if it exists. */
+function keyGid(file: string): number | undefined {
+  try {
+    return statSync(file).gid;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Local key of the Codex hook on the host (server/codex/key.ts: 32 bytes, created if missing), which the hook reads in
+ * ~/.habblaud, with the mode of hookKeyAccess. Runs after the ~/.codetown migration (creating ~/.habblaud before would
+ * prevent the rename). Returns the real path of the file and, when the container reads it through its group, that
+ * group; or nothing, with a warning.
+ */
+function ensureHookKey(dockerDesktop: boolean): { file?: string; gid?: number } {
+  const file = join(STATE_DIR, HOOK_KEY_FILE);
+  const access = (gid: number | undefined) =>
+    hookKeyAccess({ platform: process.platform, uid: process.getuid?.(), gid, dockerDesktop, groupDb: readText('/etc/group'), passwdDb: readText('/etc/passwd') });
+  // The key's group, or, before it exists, the primary group it will be born with.
+  let plan = access(keyGid(file) ?? process.getgid?.());
+  const r = readHookKey(STATE_DIR, { create: true, mode: plan.mode });
+  if (!r.key) {
+    warn(
+      r.problem === 'invalid'
+        ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [tildify(file)])
+        : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [tildify(file)]),
+    );
+    return {};
+  }
+  // Born with another group than expected (a setgid folder): decide again with the group it really has.
+  const gid = keyGid(file);
+  if (plan.groupAdd !== undefined && gid !== plan.groupAdd) {
+    plan = access(gid);
+    readHookKey(STATE_DIR, { mode: plan.mode });
+  }
+  if (plan.warning) warn(plan.warning);
+  const real = realFile(file);
+  if (!real) {
+    warn(tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [tildify(file)]));
+    return {};
+  }
+  return { file: real, gid: plan.groupAdd };
+}
+
 function tildify(p: string): string {
   return p === HOME || p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p;
 }
@@ -704,12 +837,14 @@ function tildify(p: string): string {
 // Docker
 // ---------------------------------------------------------------------------------------------
 
-function checkDocker(): void {
-  const info = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
+/** Checks Docker and Compose; returns whether it is Docker Desktop (on Linux it can also be Docker Engine alone). */
+function checkDocker(): { desktop: boolean } {
+  const info = spawnSync('docker', ['info', '--format', '{{.OperatingSystem}}'], { encoding: 'utf8' });
   if (info.error) fail(tr('the "docker" command wasn\'t found. Install Docker Desktop: https://www.docker.com/products/docker-desktop/'));
   if (info.status !== 0) fail(tr("Docker isn't responding. Open Docker Desktop, wait for it to finish starting and try again."));
   const compose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' });
   if (compose.status !== 0) fail(tr('Docker Compose v2 ("docker compose") isn\'t available. Update Docker Desktop.'));
+  return { desktop: isDockerDesktop(info.stdout ?? '') };
 }
 
 function compose(args: string[], port: number): void {
@@ -843,7 +978,7 @@ function down(port: number): void {
 }
 
 async function up(opts: Options, port: number): Promise<void> {
-  checkDocker();
+  const docker = checkDocker();
   warnLegacyEnv();
   const baseUrl = `http://127.0.0.1:${port}`;
   const publicUrl = `http://localhost:${port}`;
@@ -928,11 +1063,15 @@ async function up(opts: Options, port: number): Promise<void> {
   migrateStateDir();
   const usageDir = ensureUsageDir();
   if (usageDir) say(tr('Live usage (mod or statusline tap): mounts {0} at {1}, read-only.', [tildify(USAGE_DIR), CONTAINER_USAGE_DIR]));
+  // Only with a Codex account mounted (HABBLAUD_CODEX=0 mounts nothing from Codex).
+  const hookKey = codexMounts.length ? ensureHookKey(docker.desktop) : {};
+  if (hookKey.file) say(tr('Codex hook key: mounts {0} at {1}, read-only.', [tildify(join(STATE_DIR, HOOK_KEY_FILE)), CONTAINER_HOOK_KEY]));
+  if (hookKey.gid !== undefined) say(tr("Codex hook key with mode 0640: the container's user (uid {0}) is another one and reads it through the group {1}.", [CONTAINER_UID, hookKey.gid]));
   const remoteTlsDir = prepareRemoteTls();
   const remotePorts = remoteTlsDir || remoteInsecure() ? remotePortsToPublish() : [];
   const tmp = `${OVERRIDE_FILE}.tmp`;
   for (const w of copilotCreditWarnings(process.env)) warn(w);
-  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env), agyMounts), { mode: 0o600 });
+  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env), agyMounts, hookKey.file, hookKey.gid), { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, OVERRIDE_FILE);
   say(tr('docker-compose.override.yml generated.'));

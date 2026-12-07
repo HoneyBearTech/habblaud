@@ -22,7 +22,11 @@ import {
   copyVolumeArgs,
   type DockerState,
   envFileKeys,
+  hookKeyAccess,
   hostTimeZone,
+  isDockerDesktop,
+  isPrivateGroup,
+  keyNeedsGroup,
   parseArgs,
   isStrictlyInside,
   planAntigravityMounts,
@@ -481,5 +485,109 @@ describe('docker-up: migration from the old name (CodeTown)', () => {
     expect(msg).toBe('old-name variables ignored in .env: CODETOWN_BIND → HABBLAUD_BIND, CODETOWN_PORT → HABBLAUD_PORT. Rename to re-enable.');
     expect(msg).not.toContain('0.0.0.0');
     expect(envFileKeys('')).toEqual([]);
+  });
+});
+
+describe('docker-up: the local key of the Codex hook', () => {
+  const codex = planCodexMounts(['/Users/someone/.codex'], [{ id: '.codex', provider: 'codex', configDir: '/Users/someone/.codex', short: 'CX', name: 'Codex', color: '#5cc97b' }], (p) =>
+    slash(p).endsWith('/sessions') ? slash(p) : undefined,
+  );
+  const KEY_PATH = '/Users/some$one/.habblaud/codex-hook.key';
+
+  it('lends ONLY the key file, read-only and creating nothing on the host, at /keys/codex-hook.key, with its path in HABBLAUD_CODEX_HOOK_KEY', () => {
+    const yml = renderOverride([], new Date(0), undefined, undefined, codex, undefined, [], [], {}, [], KEY_PATH);
+    expect(yml).toContain('HABBLAUD_CODEX_HOOK_KEY: "/keys/codex-hook.key"');
+    expect(yml).toContain(
+      '      - type: bind\n        source: "/Users/some$$one/.habblaud/codex-hook.key"\n        target: "/keys/codex-hook.key"\n        read_only: true\n        bind:\n          create_host_path: false',
+    );
+    expect(yml.match(/read_only: true/g)).toHaveLength(2);
+    expect(yml.match(/create_host_path: false/g)).toHaveLength(2);
+    // Never the whole ~/.habblaud folder (names, usage and the timeline live there).
+    expect(yml).not.toContain('source: "/Users/some$$one/.habblaud"');
+    expect(yml).not.toContain('group_add');
+  });
+
+  it('without the key (Codex off, no Codex account or failure to create it): nothing about the key in the override', () => {
+    for (const yml of [renderOverride([], new Date(0), undefined, undefined, codex), renderOverride([], new Date(0))]) {
+      expect(yml).not.toContain('HABBLAUD_CODEX_HOOK_KEY');
+      expect(yml).not.toContain('codex-hook.key');
+      expect(yml).not.toContain('group_add');
+    }
+  });
+
+  it('keeps everything else the settings have today: phone-login port and certificate, Copilot, Antigravity, usage and time zone', () => {
+    const copilot = planCopilotMounts(['/Users/someone/.copilot'], [{ id: '.copilot', provider: 'copilot', configDir: '/Users/someone/.copilot', short: 'CP', name: 'Copilot', color: '#000' }], slash, () => undefined);
+    const agy = planAntigravityMounts(['/Users/someone/.gemini/antigravity-cli'], [{ id: 'antigravity-cli', provider: 'antigravity', configDir: '/Users/someone/.gemini/antigravity-cli', short: 'AG', name: 'Antigravity', color: '#111' }], slash);
+    const render = (key?: string, gid?: number) =>
+      renderOverride([], new Date(0), '/Users/someone/.habblaud/usage', 'Europe/Paris', codex, '/Users/someone/.habblaud/remote-tls', ['127.0.0.1:4748:4748'], copilot, { limit: 1500 }, agy, key, gid);
+    const before = render();
+    const after = render(KEY_PATH, 1001);
+    for (const line of before.split('\n').filter((l) => l && !l.startsWith('# Generated'))) expect(after, line).toContain(line);
+    expect(after).toContain('    ports:\n      - "127.0.0.1:4748:4748"\n    group_add:\n      - "1001"\n    volumes:');
+    expect(after).toContain('target: "/remote-tls"');
+    expect(after).toContain('HABBLAUD_COPILOT_DIRS');
+    expect(after).toContain('HABBLAUD_ANTIGRAVITY_DIRS');
+    expect(after).toContain('target: "/keys/codex-hook.key"');
+  });
+
+  it("with the key's group: group_add with that gid (the container's user reads the 0640 key); without it, nothing", () => {
+    const yml = renderOverride([], new Date(0), undefined, undefined, codex, undefined, [], [], {}, [], '/home/someone/.habblaud/codex-hook.key', 1001);
+    expect(yml).toContain('    group_add:\n      - "1001"\n    volumes:');
+    expect(renderOverride([], new Date(0), undefined, undefined, codex, undefined, [], [], {}, [], '/home/someone/.habblaud/codex-hook.key')).not.toContain('group_add');
+    // The group only exists together with the key.
+    expect(renderOverride([], new Date(0), undefined, undefined, codex, undefined, [], [], {}, [], undefined, 1001)).not.toContain('group_add');
+  });
+
+  it('isDockerDesktop: by what `docker info` says the operating system is', () => {
+    expect(isDockerDesktop('Docker Desktop')).toBe(true);
+    expect(isDockerDesktop('Docker Desktop\n')).toBe(true);
+    expect(isDockerDesktop('Ubuntu 24.04.1 LTS')).toBe(false);
+    expect(isDockerDesktop('Debian GNU/Linux 12 (bookworm)')).toBe(false);
+    expect(isDockerDesktop('')).toBe(false);
+  });
+
+  it("keyNeedsGroup: only on Linux without Docker Desktop with the host's uid other than the container's user (1000)", () => {
+    expect(keyNeedsGroup('linux', 1001, false)).toBe(true);
+    expect(keyNeedsGroup('linux', 0, false)).toBe(true);
+    expect(keyNeedsGroup('linux', 1000, false)).toBe(false);
+    // Docker Desktop: file sharing takes care of the owner.
+    expect(keyNeedsGroup('linux', 1001, true)).toBe(false);
+    expect(keyNeedsGroup('darwin', 501, false)).toBe(false);
+    expect(keyNeedsGroup('win32', undefined, false)).toBe(false);
+    expect(keyNeedsGroup('linux', undefined, false)).toBe(false);
+  });
+
+  const PASSWD = 'root:x:0:0::/root:/bin/sh\nsomeone:x:1001:1001::/home/someone:/bin/bash\nother:x:1002:100::/home/other:/bin/bash\n';
+  const GROUP = 'root:x:0:\nusers:x:100:someone\nsomeone:x:1001:\nteam:x:1003:someone,third\nown:x:1004:someone\n';
+
+  it('isPrivateGroup: the group only serves the key if it is the user\'s alone (no other member, no other user with it as primary)', () => {
+    expect(isPrivateGroup(1001, 1001, GROUP, PASSWD)).toBe(true);
+    // The user itself listed as a member doesn't count.
+    expect(isPrivateGroup(1004, 1001, GROUP, PASSWD)).toBe(true);
+    // users: another user (other) has it as primary; team: another member.
+    expect(isPrivateGroup(100, 1001, GROUP, PASSWD)).toBe(false);
+    expect(isPrivateGroup(1003, 1001, GROUP, PASSWD)).toBe(false);
+    // A group or user missing from the files (LDAP, unreadable files): when in doubt, no.
+    expect(isPrivateGroup(2000, 1001, GROUP, PASSWD)).toBe(false);
+    expect(isPrivateGroup(1001, 1001, '', '')).toBe(false);
+    expect(isPrivateGroup(1001, 1001, 'someone:x:1001:\r\n', 'someone:x:1001:1001::/home/someone:/bin/bash\r\n')).toBe(true);
+  });
+
+  it('hookKeyAccess: 0640 with group_add only on Linux without Docker Desktop, another uid and a private group; otherwise 0600, with a warning when the container needs the group', () => {
+    const base = { platform: 'linux' as const, uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD };
+    expect(hookKeyAccess(base)).toEqual({ mode: 0o640, groupAdd: 1001 });
+    // Shared group (users) or a group with another member: stays 0600 and warns.
+    for (const gid of [100, 1003, undefined]) {
+      const r = hookKeyAccess({ ...base, gid });
+      expect(r.mode, String(gid)).toBe(0o600);
+      expect(r.groupAdd).toBeUndefined();
+      expect(r.warning).toMatch(/can't read it/);
+    }
+    // Unreadable group files: when in doubt, 0600 with the warning.
+    expect(hookKeyAccess({ ...base, groupDb: '', passwdDb: '' })).toMatchObject({ mode: 0o600, warning: expect.any(String) });
+    // No group needed: 0600, no warning.
+    for (const over of [{ uid: 1000 }, { dockerDesktop: true }, { platform: 'darwin' as const }, { platform: 'win32' as const, uid: undefined }]) {
+      expect(hookKeyAccess({ ...base, ...over }), JSON.stringify(over)).toEqual({ mode: 0o600 });
+    }
   });
 });
