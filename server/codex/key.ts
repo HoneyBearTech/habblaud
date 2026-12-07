@@ -169,6 +169,41 @@ function publishKey(dir: string, file: string): Published {
   return out;
 }
 
+/** How long a new short key file is waited for (a creation in place still writing it), and how often it is read again. */
+const SETTLE_MS = 200;
+const SETTLE_STEP_MS = 20;
+/** A file modified less than this long ago counts as new. */
+const FRESH_MS = 5_000;
+
+/** A regular file shorter than a key and modified in the last FRESH_MS: maybe another process is still writing it. */
+function freshShortFile(file: string): boolean {
+  try {
+    const st = lstatSync(file);
+    return st.isFile() && st.size < KEY_BYTES && Math.abs(Date.now() - st.mtimeMs) < FRESH_MS;
+  } catch {
+    return false;
+  }
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * readExisting, waiting a little for a new short file: where the filesystem has no hard links another process creates
+ * the key in place (createInPlace), and a reader in between sees it short. Such a file is read again every
+ * SETTLE_STEP_MS for up to SETTLE_MS; one that stays the wrong size, or an old one, is still refused as invalid.
+ */
+function readSettled(file: string, mode: number, secure: boolean): HookKeyResult {
+  let r = readExisting(file, mode, secure);
+  const deadline = Date.now() + SETTLE_MS;
+  while (r.problem === 'invalid' && Date.now() < deadline && freshShortFile(file)) {
+    sleepSync(Math.min(SETTLE_STEP_MS, Math.max(1, deadline - Date.now())));
+    r = readExisting(file, mode, secure);
+  }
+  return r;
+}
+
 /**
  * Reads `<dir>/codex-hook.key` (32 bytes). create=true creates it (random, born 0600) if it is missing, in a folder
  * created only for you (0700). mode: the key's mode (0600; 0640 when the group needs to read it, on Linux without
@@ -182,11 +217,11 @@ export function readHookKey(dir: string, opts: { create?: boolean; mode?: number
   const file = join(dir, HOOK_KEY_FILE);
   const mode = opts.mode ?? 0o600;
   const secure = opts.repair ?? true;
-  const r = readExisting(file, mode, secure);
+  const r = readSettled(file, mode, secure);
   if (r.problem !== 'missing' || !opts.create) return r;
   const published = publishKey(dir, file);
   // The new key (or, if another process won the race, its key), with the mode asked for.
-  const after = readExisting(file, mode, secure);
+  const after = readSettled(file, mode, secure);
   if (published.leftover) after.leftover = published.leftover;
   if (!after.key && published.error && published.error !== 'EEXIST') after.createError = published.error;
   return after;

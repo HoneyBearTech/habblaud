@@ -2,7 +2,8 @@
 // create), its mode put back on a key of ours (also one left unreadable), never touching a file of another size or of
 // another owner; the HMAC proof per role and the nonce checker (age, reuse, proof in constant time). Synthetic keys.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from '../test/fixtures';
@@ -240,5 +241,56 @@ describe('createProofChecker', () => {
     // A new nonce still passes after the pruning.
     const fresh = nonceAt(clock.now, 'a'.repeat(32));
     expect(check(fresh, keyProof(KEY, 'hook', fresh))).toBe(true);
+  });
+});
+
+describe('readHookKey: a new short file (another process still writing the key in place)', () => {
+  /** A short, new key file of ours (0600), as a creation in place leaves it mid-write. */
+  function shortKey(d: string, bytes = 10): string {
+    return keyFile(d, KEY.subarray(0, bytes));
+  }
+
+  it('is read again for a short while: a writer that finishes during the wait gives the whole key', async () => {
+    const d = dir();
+    const file = shortKey(d);
+    // The writer runs in its own thread: the wait (a blocking sleep) doesn't stop it.
+    const writer = new Worker(
+      `const { workerData, parentPort } = require('node:worker_threads');
+       const fs = require('node:fs');
+       parentPort.postMessage('ready');
+       setTimeout(() => { fs.appendFileSync(workerData.file, Buffer.from(workerData.rest, 'hex')); parentPort.postMessage('done'); }, 60);`,
+      { eval: true, workerData: { file, rest: KEY.subarray(10).toString('hex') } },
+    );
+    const done = new Promise((ok) => writer.on('message', (m) => m === 'done' && ok(m)));
+    await new Promise((ok) => writer.once('message', ok));
+    const r = readHookKey(d);
+    await done;
+    await writer.terminate();
+    expect(r.key).toEqual(KEY);
+  });
+
+  it('a short file that stays short is still refused, after a bounded wait', () => {
+    const d = dir();
+    const file = shortKey(d);
+    const t0 = Date.now();
+    expect(readHookKey(d, { create: true }).problem).toBe('invalid');
+    const took = Date.now() - t0;
+    expect(took).toBeGreaterThanOrEqual(150);
+    expect(took).toBeLessThan(1_000);
+    expect(readFileSync(file)).toEqual(KEY.subarray(0, 10));
+  });
+
+  it('an old short file, or one that is too long, is refused at once', () => {
+    const d = dir();
+    const file = shortKey(d);
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(file, old, old);
+    let t0 = Date.now();
+    expect(readHookKey(d).problem).toBe('invalid');
+    expect(Date.now() - t0).toBeLessThan(100);
+    keyFile(d, Buffer.alloc(40, 3));
+    t0 = Date.now();
+    expect(readHookKey(d).problem).toBe('invalid');
+    expect(Date.now() - t0).toBeLessThan(100);
   });
 });
