@@ -12,6 +12,16 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
 
 ## [Unreleased]
 
+### Security
+
+- **Changes are accepted only from Habblaud's own page.** A page served on another port of this computer can no longer
+  send messages, start agents or answer permission requests; it gets "Origin not allowed". Names in
+  `HABBLAUD_ALLOWED_HOSTS` still pass on any port (so don't add `localhost` or `127.0.0.1` there), development mode
+  (`npm run dev`) still accepts other local ports, and requests made outside a browser (curl, scripts, hooks, plugins)
+  work as before. A `Host` with port 0 or above 65535 is now refused.
+- **A damaged list of signed-out remote sessions no longer brings them back.** If the file exists but can't be read at
+  start-up, whoever was signed in remotely has to sign in again, and the server log says why.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

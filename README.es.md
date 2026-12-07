@@ -1116,7 +1116,9 @@ los pasa al contenedor.
 - **Secretos enmascarados:** los tokens y contraseñas con formato conocido (`Bearer`, `-u usuário:senha`, `TOKEN=`,
   claves `sk-…`, `ghp_…`, `AKIA…`, JWTs, contraseñas en URLs) se convierten en `***` antes de llegar al navegador.
 - **Protegido contra sitios maliciosos:** el servidor rechaza direcciones que no sean `localhost`/IP (DNS rebinding) y
-  `POST` que vengan de otros orígenes (CSRF), y no deja que la página se incruste en otros sitios.
+  `POST` que vengan de otros orígenes (CSRF), y no deja que la página se incruste en otros sitios. Desde un
+  navegador, los cambios solo se aceptan desde la propia página de Habblaud (misma dirección y puerto) o desde un nombre
+  en `HABBLAUD_ALLOWED_HOSTS`; otros puertos locales, solo en modo de desarrollo.
 - **Terminal solo local:** la conversación completa de las sesiones (y el historial de las sesiones cerradas, con los
   títulos) solo sale del servidor con Habblaud accesible únicamente desde la propia computadora (`HABBLAUD_HOST` local
   en Node; `HABBLAUD_BIND` local en Docker); no hay forma de
@@ -1130,8 +1132,8 @@ los pasa al contenedor.
   `~/.habblaud/timeline/` y borrados después de 7 días. `HABBLAUD_TIMELINE=0` desactiva la grabación.
 - **Responder desde la oficina, solo local:** aprobar o rechazar actúa sobre las sesiones, así que sigue el mismo
   bloqueo que la terminal (bind local, `Host` local, nada de proxies ni túneles) y solo existe con el hook de permisos
-  (el del plugin `habblaud-permissoes` o el del método antiguo) instalado por ti. Las respuestas exigen JSON y origen
-  local (un sitio abierto en el navegador no puede enviarlas), el hook solo habla con `127.0.0.1` y, ante la duda
+  (el del plugin `habblaud-permissoes` o el del método antiguo) instalado por ti. Las respuestas exigen JSON y el origen
+  del propio Habblaud (un sitio abierto en el navegador no puede enviarlas), el hook solo habla con `127.0.0.1` y, ante la duda
   (Habblaud caído, error, tiempo agotado), sale sin decidir: vale la terminal. El comando completo o el diff solo salen
   del servidor hacia quien abrió la página desde la propia computadora. "Permitir siempre" solo aplica una regla que el
   propio Claude Code sugirió para esa solicitud. Atención: cualquier programa o persona que pueda abrir
@@ -1140,7 +1142,7 @@ los pasa al contenedor.
   Excepción: el [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes) también responde (es lo predeterminado) y ve el mismo comando o diff.
 - **Enviar mensajes, solo local, y con una advertencia:** el mensaje entra en la sesión como si lo hubieras escrito
   tú, así que vale lo que el agente puede hacer con una solicitud tuya. Sigue el mismo bloqueo (bind local, `Host`
-  local, JSON y origen local, así que un sitio abierto en el navegador no puede enviarlo), pero **cualquier programa de
+  local, JSON y el origen del propio Habblaud, así que un sitio abierto en el navegador no puede enviarlo), pero **cualquier programa de
   esta máquina** que hable con `http://localhost:4747`, incluido un agente que ejecute un comando, puede dejarle un
   mensaje a otra sesión que tenga el plugin. Si eso no te sirve (computadora compartida, agentes ejecutándose sin
   supervisión), no instales el plugin (`npm run mod:install -- --sem-mensagens`) o desactívalo con
@@ -1149,7 +1151,7 @@ los pasa al contenedor.
 - **Terminal interactiva, opcional (opt-in), y con una advertencia:** con `HABBLAUD_PTY=1`, la oficina abre Claude
   Code en cualquier carpeta, escribe en él (incluido `!comando`, que se ejecuta en el shell) y cierra o toma el control
   de sesiones abiertas en otras terminales. Sigue el mismo bloqueo que la terminal (bind local, `Host` local, nada de
-  proxies ni túneles) y cada solicitud tiene que venir de la propia computadora, con origen local (un sitio abierto en
+  proxies ni túneles) y cada solicitud tiene que venir de la propia computadora, con el origen del propio Habblaud (un sitio abierto en
   el navegador no puede enviarla). Aun así, **cualquier programa de esta máquina** que hable con
   `http://localhost:4747`, incluido un agente que ejecute un comando, obtiene ese poder. Antes de terminar un proceso
   externo, Habblaud comprueba en el registro de sesiones y en el sistema que ese PID sigue siendo ese Claude Code
@@ -1170,7 +1172,7 @@ los pasa al contenedor.
   proyecto conocidas (las que Claude Code tiene en `<conta>/projects`), de la carpeta temporal y de los adjuntos.
 - **Editor de personajes, solo local:** guardar o volver al sorteo cambia la oficina y escribe en `names.json`, así
   que sigue el mismo bloqueo que la terminal (bind local, `Host` local, nada de proxies ni túneles): sin él, el lápiz
-  no aparece y el servidor responde `403`. Los cambios exigen JSON y origen local. `HABBLAUD_TERMINAL=0` también lo
+  no aparece y el servidor responde `403`. Los cambios exigen JSON y el origen del propio Habblaud. `HABBLAUD_TERMINAL=0` también lo
   desactiva.
 - **Estadísticas de Mi día:** solo números agregados (tiempo por estado, conteos, tokens, costo) con los nombres de
   proyecto, cuenta y agente, guardados en `HABBLAUD_DATA_DIR/stats/` durante 30 días; nada de la conversación.

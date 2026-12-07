@@ -1068,7 +1068,9 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
 - **Masked secrets:** tokens and passwords in known formats (`Bearer`, `-u user:password`, `TOKEN=`, `sk-…`,
   `ghp_…`, `AKIA…` keys, JWTs, passwords in URLs) become `***` before they reach the browser.
 - **Protected against malicious sites:** the server refuses addresses that aren't `localhost`/IP (DNS rebinding) and
-  `POST` requests coming from other origins (CSRF), and doesn't let the page be embedded in other sites.
+  `POST` requests coming from other origins (CSRF), and doesn't let the page be embedded in other sites. From a browser,
+  changes are accepted only from Habblaud's own page (same address and port) or a name in `HABBLAUD_ALLOWED_HOSTS`;
+  other local ports only in development mode.
 - **Local-only terminal:** the full conversation of the sessions (and the history of the ended sessions, with their
   titles) only leaves the server with Habblaud reachable only from the computer it runs on (`HABBLAUD_HOST` local in Node;
   `HABBLAUD_BIND` local in Docker) — there's no way to
@@ -1081,7 +1083,7 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   7 days. `HABBLAUD_TIMELINE=0` turns off recording.
 - **Answering from the office, local only:** approving or denying acts on the sessions, so it follows the same safeguard as the
   terminal (local bind, local `Host`, no proxies or tunnels) and only exists with the permission hook (the one from the
-  `habblaud-permissoes` plugin or the old way's) installed by you. Answers require JSON and a local origin (a site
+  `habblaud-permissoes` plugin or the old way's) installed by you. Answers require JSON and Habblaud's own origin (a site
   open in the browser can't send them), the hook only talks to `127.0.0.1` and, when in doubt — Habblaud down,
   an error, a timeout — it exits without deciding: the terminal decides. The full command or the diff only leaves the server for
   whoever opened the page from the computer it runs on. "Always allow" only applies a rule that Claude Code itself suggested
@@ -1090,7 +1092,7 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   (`npm run mod:install -- --sem-permissoes`).
   Exception: the [phone with login](#phone-with-login-and-https-approving-requests) answers too (that is its default) and sees the same command or diff.
 - **Sending messages, local only — and with a warning:** the message goes into the session as if you had typed it, so
-  whatever the agent can do with a request of yours applies. It follows the same safeguard (local bind, local `Host`, JSON and local origin,
+  whatever the agent can do with a request of yours applies. It follows the same safeguard (local bind, local `Host`, JSON and Habblaud's own origin,
   so a site open in the browser can't send one), but **any program on this machine** that talks to
   `http://localhost:4747` — including an agent running a command — can leave a message for another session
   that has the plugin. If that doesn't work for you (shared computer, agents running unsupervised), don't
@@ -1100,7 +1102,7 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
 - **Interactive terminal, opt-in — and with a warning:** with `HABBLAUD_PTY=1`, the office opens Claude Code in
   any folder, types into it (including `!comando`, which runs in the shell) and ends or takes over sessions open in other
   terminals. It follows the same safeguard as the terminal (local bind, local `Host`, no proxies or tunnels) and each request
-  has to come from the computer it runs on, with a local origin (a site open in the browser can't send one). Even so,
+  has to come from the computer it runs on, with Habblaud's own origin (a site open in the browser can't send one). Even so,
   **any program on this machine** that talks to `http://localhost:4747` — including an agent running a command —
   gets that power. Before ending a process from outside, Habblaud checks in the session registry and in the system that
   that PID is still that Claude Code (same start time and executable). On shared computers or with agents
@@ -1119,7 +1121,7 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   has in `<account>/projects`), the temporary folder and the attachments.
 - **Character editor, local only:** saving or going back to random changes the office and writes to `names.json`, so it
   follows the same safeguard as the terminal (local bind, local `Host`, no proxies or tunnels): without it, the pencil doesn't show up
-  and the server answers `403`. Changes require JSON and a local origin. `HABBLAUD_TERMINAL=0` turns it off too.
+  and the server answers `403`. Changes require JSON and Habblaud's own origin. `HABBLAUD_TERMINAL=0` turns it off too.
 - **My day stats:** only aggregate numbers (time per status, counts, tokens, cost) with project,
   account and agent names, kept in `HABBLAUD_DATA_DIR/stats/` for 30 days — nothing from the conversation.
 - **Codex:** Habblaud only reads the conversations (`sessions/`, `archived_sessions/`) and the locks of the open sessions
