@@ -68,7 +68,7 @@ import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/so
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
 import { makeClaudeRunner, MIN_CLAUDE_VERSION, readPackageVersion, updateInstalledMods, type ModUpdateResult } from './mod-install';
 import { tr } from '../shared/i18n';
-import { readEnvValue } from '../server/remote/envfile';
+import { composeEnvValue, readEnvValue } from '../server/remote/envfile';
 import { parseWorldConfig } from '../server/config';
 import { ensureServerCert, remoteTargets, remoteTlsBase, tlsPaths } from '../server/remote/tls';
 
@@ -425,11 +425,12 @@ export function codexAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
 
 /**
  * HABBLAUD_CODEX turned off (0, false, off, no) for the container: from the environment of whoever runs docker:up or,
- * when it isn't set there, from this folder's .env (`envFile`), the same precedence as Compose. Off = nothing from
+ * when it isn't set there, from this folder's .env (`envFile`, read by Compose's rules: composeEnvValue), the same
+ * precedence as Compose. Off = nothing from
  * Codex is mounted and the hook key is neither created, changed nor lent.
  */
 export function codexDisabled(env: NodeJS.ProcessEnv, envFile = ''): boolean {
-  const v = ('HABBLAUD_CODEX' in env ? env.HABBLAUD_CODEX : readEnvValue(envFile, 'HABBLAUD_CODEX'))?.trim();
+  const v = ('HABBLAUD_CODEX' in env ? env.HABBLAUD_CODEX : composeEnvValue(envFile, 'HABBLAUD_CODEX'))?.trim();
   return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
 }
 

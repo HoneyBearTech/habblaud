@@ -34,6 +34,33 @@ export function readEnvValue(content: string, key: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Value of a .env key as Docker Compose reads it: the last assignment wins; an unquoted value ends before an inline
+ * comment (` #`, a `#` after whitespace) and is trimmed; a single-quoted value is literal and a double-quoted one
+ * takes the escapes \\, \" and \n, both keeping a `#` inside the quotes. Use it where the value must be the one the
+ * container gets (readEnvValue is the first occurrence, for the files Habblaud writes itself).
+ */
+export function composeEnvValue(content: string, key: string): string | undefined {
+  let value: string | undefined;
+  for (const line of content.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=(.*)$/.exec(line);
+    if (m?.[1] === key) value = composeValue(m[2]);
+  }
+  return value;
+}
+
+function composeValue(raw: string): string {
+  const v = raw.trimStart();
+  if (v.startsWith("'")) {
+    const end = v.indexOf("'", 1);
+    if (end > 0) return v.slice(1, end);
+  } else if (v.startsWith('"')) {
+    const m = /^"((?:[^"\\]|\\.)*)"/.exec(v);
+    if (m) return m[1].replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c));
+  }
+  return raw.replace(/\s+#.*$/, '').trim();
+}
+
 /** Adds names to a comma-separated list (HABBLAUD_ALLOWED_HOSTS), without repeating. */
 export function addToList(current: string | undefined, ...names: string[]): string {
   const list = (current ?? '')

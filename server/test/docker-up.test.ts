@@ -171,6 +171,12 @@ describe('docker-up', () => {
     expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
     expect(codexDisabled({ HABBLAUD_CODEX: '' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
     expect(codexDisabled({ HABBLAUD_CODEX: '0' }, 'HABBLAUD_CODEX=1\n')).toBe(true);
+    // Compose's rules for the .env: the last assignment wins, an unquoted inline comment isn't part of the value.
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=1\nHABBLAUD_CODEX=0\n')).toBe(true);
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=0\nHABBLAUD_CODEX=1\n')).toBe(false);
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=1 # enabled\n')).toBe(false);
+    expect(codexDisabled({}, 'HABBLAUD_CODEX=0 # off for now\n')).toBe(true);
+    expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=1\nHABBLAUD_CODEX=0\n')).toBe(false);
   });
 
   it('Copilot: mounts ONLY session-state/ and the open-sessions-state.json file (read-only), skipping a missing file', () => {
