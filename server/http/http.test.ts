@@ -423,6 +423,10 @@ describe('Host/Origin guard', () => {
     expect([...allowed]).toEqual(['my-mac.local', 'habblaud.lan']);
     expect(hostnameOf('LocalHost:4747')).toBe('localhost');
     expect(hostnameOf('[::1]:4747')).toBe('::1');
+    for (const [host, name] of [['localhost', 'localhost'], ['[::1]', '::1']]) {
+      for (const port of [1, 65535]) expect(hostnameOf(`${host}:${port}`)).toBe(name);
+      for (const port of [0, 65536, 99999]) expect(hostnameOf(`${host}:${port}`)).toBeUndefined();
+    }
     expect(hostnameOf('a b')).toBeUndefined();
     expect(hostnameOf('[::1]junk')).toBeUndefined();
   });
