@@ -27,6 +27,12 @@ describe('Cache', () => {
     }
   });
 
+  it('rounds the quarter up when the limit does not divide by four', () => {
+    const { cache, get } = counted(5);
+    for (const k of 'abcdef') get(k);
+    expect(cache.size).toBe(4);
+  });
+
   it('when full, drops the quarter drawn longest ago and keeps the rest', () => {
     const { cache, draws, get } = counted(8);
     for (const k of 'abcdefgh') get(k);
