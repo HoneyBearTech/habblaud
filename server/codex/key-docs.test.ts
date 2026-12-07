@@ -25,11 +25,14 @@ describe('the hook key in the docs', () => {
     expect(doc).toContain('`hooks.json`');
   });
 
-  it('server/README.md: the limit, the multi-copy check and HABBLAUD_CODEX_HOOK_KEY', () => {
+  it('server/README.md: the limit, the multi-copy check, ACLs and HABBLAUD_CODEX_HOOK_KEY', () => {
     const doc = read('server/README.md');
     expect(doc).toContain("*that can't read the key*");
     expect(doc).toMatch(/own\s+user can read it/);
     expect(doc).toContain('`npm run codex:status`');
     expect(doc).toMatch(/^\| `HABBLAUD_CODEX_HOOK_KEY` \|/m);
+    // ACLs are the user's own choice: Habblaud checks mode, owner and file type, not ACLs.
+    expect(doc).toMatch(/Access-control lists \(ACLs\)\s+you put on `~\/\.habblaud`[^.]*are honoured as your choice/);
+    expect(doc).toMatch(/not ACLs, so don't add read entries for other users there/);
   });
 });

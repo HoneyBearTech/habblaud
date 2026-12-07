@@ -396,10 +396,14 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
   approvals stay in the terminal.
   Only a secured key counts, on the host side: the server, the hook and `docker:up` refuse a symlink, something that
   isn't a 32-byte regular file, a file owned by someone else, or a mode that gives more than 0600 (0640 when
-  `docker:up` chose group read) and can't be fixed; the hook never fixes, only refuses. The file is opened without
-  following links or waiting on a FIFO and at most 33 bytes are read. A new key is written to a temporary file in the
-  same folder and linked to its name, so a second starter never sees half a key and keeps the first one's. In the
-  container the mounted file is read as it is (its owner and mode are the host's).
+  `docker:up` chose group read) and can't be fixed; the hook never fixes, only refuses. Access-control lists (ACLs)
+  you put on `~/.habblaud` or the key yourself are honoured as your choice: Habblaud checks the mode, the owner and
+  the file type, not ACLs, so don't add read entries for other users there. The hook checks the path with lstat
+  first, then opens it without following links or waiting on a FIFO (where the system has those flags) and reads at
+  most 33 bytes. A new key is written to a temporary file in the same folder and linked to its name, so a second
+  starter never sees half a key and keeps the first one's; on a filesystem without hard links it is created in place
+  (exclusive create, 0600), and a temporary file that can't be removed is only logged. In the container the mounted
+  file is read as it is (its owner and mode are the host's).
 - **Messages** (`messages/*`, `messages/codex.ts`): for Codex agents, `codex queue --thread=<id> --message=<texto>`
   with `CODEX_HOME` = the account's folder (on the host). Outside Docker the server runs the command
   (`HABBLAUD_CODEX_BIN` or `codex` from the PATH); in Docker, the host helper (`npm run codex:bridge`) fetches from
