@@ -232,7 +232,8 @@ function ruleText(raw: unknown): string | undefined {
   const tool = shortStr(r?.toolName, 200);
   if (!tool) return undefined;
   const content = typeof r?.ruleContent === 'string' && r.ruleContent.trim() ? r.ruleContent : undefined;
-  return maskedCut(content ? `${tool}(${content})` : tool, RULE_MAX);
+  // Tool and content masked apart (a rule over the masking ceiling with no blank keeps its tool: "Bash(***)").
+  return truncate(content ? `${maskedCut(tool)}(${maskedCut(content)})` : maskedCut(tool), RULE_MAX);
 }
 
 /**

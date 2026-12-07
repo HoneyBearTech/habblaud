@@ -460,6 +460,18 @@ describe('pure pieces', () => {
     expect(pickSuggestions(undefined)).toEqual([]);
   });
 
+  it('pickSuggestions: the rule text is masked before it is cut', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const rule = (ruleContent: string) => pickSuggestions([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent }], behavior: 'allow', destination: 'session' }])[0].rules[0];
+    // A token across the 160-character cut.
+    const across = rule(`deploy ${'x'.repeat(140)} ${tok}`);
+    expect(across).toMatch(/^Bash\(deploy x+ gh\*_\*\*…$/);
+    expect(across).not.toContain('ghp_A');
+    expect(rule(`deploy --token ${tok}`)).toBe('Bash(deploy --token ***)');
+    // A rule over the masking ceiling with no blank keeps its tool.
+    expect(rule('x'.repeat(17_000))).toBe('Bash(***)');
+  });
+
   it('parseDecision', () => {
     expect(parseDecision({ behavior: 'allow' })).toEqual({ behavior: 'allow' });
     expect(parseDecision({ behavior: 'deny', message: '  no  ', interrupt: true })).toEqual({ behavior: 'deny', message: 'no', interrupt: true });

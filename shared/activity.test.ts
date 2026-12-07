@@ -199,6 +199,24 @@ describe('masked secrets', () => {
     expect(describePrompt('DB_PASSWORD=hunter2').text).toBe('New task: “DB_PASSWORD=***”');
     // A value that only starts with *** is still masked.
     expect(maskSecrets('token=***-realvalue')).toBe('token=***');
+    expect(maskSecrets('password=***!@#$')).toBe('password=***');
+    expect(maskSecrets('token=***ñandú')).toBe('token=***');
+    expect(maskSecrets('Authorization: ***!x')).toBe('Authorization: ***');
+    expect(maskSecrets('--token ***ñ')).toBe('--token ***');
+    expect(maskSecrets('-u admin:***!x')).toBe('-u admin:***');
+  });
+
+  it('a header value stays on its line', () => {
+    expect(describeCommand('# send the Authorization:\nnpm test').text).toBe('Running tests');
+    expect(maskSecrets('Authorization: Bearer abcdef123456\nnext line')).toBe('Authorization: ***\nnext line');
+  });
+
+  it('a header followed by a long run of blanks is masked quickly', () => {
+    const start = performance.now();
+    expect(maskSecrets(`Authorization:${' \t'.repeat(8_000)}***`)).toBe(`Authorization:${' \t'.repeat(8_000)}***`);
+    maskSecrets(`Authorization:${' '.repeat(16_000)}`);
+    describeCommand(`curl -H "Authorization:${' \t'.repeat(8_000)}***"`);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 
   it('shell: words and segments', () => {
@@ -331,8 +349,13 @@ describe('maskedCut', () => {
     expect(out).not.toContain('ghp_');
   });
 
-  it('over the ceiling with no whitespace, cuts at the ceiling itself', () => {
-    expect(maskedCut('x'.repeat(20_000))).toBe('x'.repeat(16 * 1024));
+  it('over the ceiling with no whitespace before it, shows *** (the run may be a secret cut short)', () => {
+    expect(maskedCut('x'.repeat(17_000))).toBe('***');
+    expect(maskedCut('x'.repeat(17_000), 30)).toBe('***');
+    // A URL whose password runs past the ceiling: cut there, it has lost its @ and would not be masked.
+    const url = `https://user:${'p'.repeat(17_000)}@host`;
+    expect(maskedCut(url)).toBe('***');
+    expect(maskedCut(`see ${url}`)).toBe('see');
   });
 
   it('masking an already masked text changes nothing', () => {

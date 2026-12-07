@@ -59,15 +59,17 @@ const BLANK = /\s/;
  * Free text from the agent on its way to the screen: masks the secrets BEFORE any cut (a token cut in half no longer
  * matches the mask and its beginning would leak) and only then truncates to the visible length `max`; without `max`,
  * returns the whole masked text with its line breaks. The earlier cut only avoids running the expressions over huge
- * blocks: above the ceiling it falls on the last whitespace at or before it (no token is left half at the end); with
- * no whitespace, it cuts at the ceiling itself.
+ * blocks: above the ceiling it falls on the last whitespace at or before it (no token is left half at the end). With
+ * no whitespace there, the text is one unbroken run that may be a secret cut short (a URL whose password runs past
+ * the ceiling has lost its `@`), so it is shown as `***`.
  */
 export function maskedCut(text: string, max?: number): string {
   let head = text;
   if (text.length > MASK_CEILING) {
     let end = MASK_CEILING;
     while (end > 0 && !BLANK.test(text[end])) end--;
-    head = text.slice(0, end > 0 ? end : MASK_CEILING);
+    if (end === 0) return max === undefined ? '***' : truncate('***', max);
+    head = text.slice(0, end);
   }
   const masked = maskSecrets(head);
   return max === undefined ? masked : truncate(masked, max);
@@ -108,14 +110,17 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic)$/i;
 /**
  * Patterns of secrets masked in texts and details (commands, prompts, answers, errors).
  * The details go to the browser and to the feed: a token pasted into a `curl` cannot appear there.
- * A value already masked (`***`, maybe followed by closing marks such as `”` or `)`) is left alone, so masking twice
- * gives the same text as masking once: texts are masked where they are cut and again when the description is built.
+ * A value already masked (`***`, maybe followed by closing marks from `)]}"'”’»`, then a blank, the end or a mark where
+ * the value stops) is left alone, so masking twice gives the same text as masking once: texts are masked where they
+ * are cut and again when the description is built. Anything else after `***` is masked as before.
  */
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   // Private key blocks (PEM).
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, tr('[private key]')],
-  // Headers with credentials: Authorization, Cookie, X-Api-Key...
-  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)(\s*:\s*)(?!\s*\*\*\*[^A-Za-z0-9'"\n]*(?:['"\n]|$))[^'"\n]+/gi, '$1$2***'],
+  // Headers with credentials: Authorization, Cookie, X-Api-Key... The value stays on the header's line (a comment
+  // ending in "Authorization:" doesn't swallow the next line) and starts at its first non-blank character (no
+  // backtracking over a long run of blanks).
+  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)([ \t]*:[ \t]*)(?!\*\*\*[)\]}"'”’»]*(?:\s|['"]|$))[^\s'"][^'"\n]*/gi, '$1$2***'],
   // Loose Bearer/Basic/Token <valor>.
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 ***'],
   // URL with user:password. The scheme is tried only from the start of a run of scheme characters (leading digits and
@@ -126,14 +131,14 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(\bhttps?:\/\/(?:discordapp|discord)\.com\/api\/webhooks\/)\d+\/[A-Za-z0-9_-]+/gi, '$1***'],
   [/(\bhttps?:\/\/api\.telegram\.org\/bot)\d+:[A-Za-z0-9_-]+/gi, '$1***'],
   // curl -u usuario:senha / --user usuario:senha.
-  [/((?:^|\s)(?:-u|--user)\s+['"]?[^\s:'"]+:)(?!\*\*\*[^\sA-Za-z0-9'"]*(?:[\s'"]|$))[^\s'"]+/g, '$1***'],
+  [/((?:^|\s)(?:-u|--user)\s+['"]?[^\s:'"]+:)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+/g, '$1***'],
   // --token X, --password=X, --api-key X...
-  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:\s+|=))(['"]?)(?!\*\*\*[^\sA-Za-z0-9'"]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
+  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:\s+|=))(['"]?)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
   // NOME_SENSIVEL=valor / "password": "valor" (GITHUB_TOKEN, DB_PASSWORD, client_secret, api_key...). The name is
   // tried only from the start of a run of name characters: trying it again at every dot or dash inside a long run was
   // quadratic.
   [
-    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?\s*[=:]\s*)(["']?)(?!\*\*\*[^\sA-Za-z0-9"'&;|,}]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
+    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?\s*[=:]\s*)(["']?)(?!\*\*\*[)\]}"'”’»]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
     '$1$2$3***$3',
   ],
   // Keys with a known prefix.
