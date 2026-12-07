@@ -163,9 +163,10 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:[^\S\r\n]+|=))(['"]?)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
   // NOME_SENSIVEL=valor / "password": "valor" (GITHUB_TOKEN, DB_PASSWORD, client_secret, api_key...). The name is
   // tried only from the start of a run of name characters: trying it again at every dot or dash inside a long run was
-  // quadratic.
+  // quadratic. The value may be on the next line only when it is quoted (the JSON/YAML form); an unquoted one stays on
+  // the name's line, so a comment ending in "token:" doesn't swallow the command below it.
   [
-    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?[^\S\r\n]*[=:][^\S\r\n]*)(["']?)(?!\*\*\*[)\]}"'”’»]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
+    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?[^\S\r\n]*[=:](?:[^\S\r\n]*|\s*(?=["'])))(["']?)(?!\*\*\*[)\]}"'”’»]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
     '$1$2$3***$3',
   ],
   // Keys with a known prefix.

@@ -236,6 +236,16 @@ describe('masked secrets', () => {
     expect(maskSecrets('token =\tabc')).toBe('token =\t***');
   });
 
+  it('a quoted value on the next line (JSON/YAML form) is still masked, and masking twice changes nothing', () => {
+    const json = '{\n  "password":\n    "fake-pass-123"\n}';
+    const yaml = "secret:\n\t'fake-value-456'";
+    expect(maskSecrets(json)).toBe('{\n  "password":\n    "***"\n}');
+    expect(maskSecrets(yaml)).toBe("secret:\n\t'***'");
+    for (const s of [json, yaml]) expect(maskSecrets(maskSecrets(s))).toBe(maskSecrets(s));
+    // Unquoted, it stays on its own line.
+    expect(maskSecrets('# set the token:\nterraform plan')).toBe('# set the token:\nterraform plan');
+  });
+
   it('a header with a non-breaking space before its value is masked', () => {
     expect(maskSecrets('Cookie:\u00a0session=abc')).toBe('Cookie:\u00a0***');
     expect(maskSecrets('Cookie\u00a0:\u00a0session=abc')).toBe('Cookie\u00a0:\u00a0***');
@@ -245,6 +255,10 @@ describe('masked secrets', () => {
     const start = performance.now();
     expect(maskSecrets(`Authorization:${' \t'.repeat(8_000)}***`)).toBe(`Authorization:${' \t'.repeat(8_000)}***`);
     maskSecrets(`Authorization:${' '.repeat(16_000)}`);
+    // A name followed by a long run of blanks and line breaks with no quoted value.
+    maskSecrets(`"password":${'\n  '.repeat(5_400)}`);
+    maskSecrets(`token:${' \n\t'.repeat(5_400)}x`);
+    maskSecrets('token:\n '.repeat(2_300));
     describeCommand(`curl -H "Authorization:${' \t'.repeat(8_000)}***"`);
     expect(performance.now() - start).toBeLessThan(500);
   });
