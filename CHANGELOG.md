@@ -22,6 +22,14 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
 - **A damaged list of signed-out remote sessions no longer brings them back.** If the file exists but can't be read at
   start-up, whoever was signed in remotely has to sign in again, and the server log says why.
 
+### Fixed
+
+- **The delivery file cache counts each file once.** When the same file was fetched twice at the same time (two tabs,
+  say), its size was added to the cache total twice, so the cache dropped files it still had room for and they had to be
+  fetched again.
+- **A full drawing cache no longer redraws the whole office at once.** When the cache of characters, furniture, floors
+  or icons fills up, only the quarter drawn longest ago is dropped, instead of everything.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

@@ -14,11 +14,13 @@
 
 - **Local request security fixes** (2026-12-07, [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25)): requests that change the office must come from Habblaud's own page (same name and port) or a name in `HABBLAUD_ALLOWED_HOSTS`, other local ports only in development mode; Host ports must be 1-65535; a damaged signed-out list for remote access fails closed, with its cut-off saved. Adapted from the original project's `c7eb086`, `d4c6c12` and `ca64437`, with extra checks from review.
 
+- **Cache fixes** (2026-12-07, [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26)): the delivery file cache counts a replaced file once, so its total matches what it holds; a full drawing cache drops its oldest quarter instead of everything. From the original project's `8a8ed0d` and `ebd37ae`.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
   1. ~~Local request checks~~: done 2026-12-07 in [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25).
-  2. Cache fixes: delivery cache byte count (`8a8ed0d`) and sprite cache eviction (`ebd37ae`, `efcc278`).
+  2. ~~Cache fixes~~: done 2026-12-07 in [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26).
   3. Remote login brake per client address instead of one shared lockout (`4dac45a`).
   4. Mask secrets before cutting text (`1e070c6`, `cf4f16e`, `973a3b7`, and the matching rollout-reader commits). Its tests name the agent tools, so it waits for the edit guard's Habblaud exception.
   5. Hook proof key for hook events that don't arrive on loopback (`438f4c8`, `1b12ce9`, `2842cdc`, `fc38249`). Same wait.

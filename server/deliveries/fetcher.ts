@@ -32,6 +32,8 @@ export interface FileFetcherOptions {
   read?: (path: string) => Buffer;
   check?: typeof checkFile;
   now?: () => number;
+  /** Size limit of the in-memory cache (default 80 MB); a file over a quarter of it is not cached. */
+  cacheMaxBytes?: number;
 }
 
 export class FileFetcher {
@@ -40,10 +42,17 @@ export class FileFetcher {
   private readonly pending = new Map<string, Pending>();
   private readonly host: HostWait;
   private readonly now: () => number;
+  private readonly cacheMaxBytes: number;
 
   constructor(private readonly opts: FileFetcherOptions = {}) {
     this.now = opts.now ?? Date.now;
     this.host = new HostWait(HOST_PRESENCE_MS, this.now);
+    this.cacheMaxBytes = opts.cacheMaxBytes ?? CACHE_MAX_BYTES;
+  }
+
+  /** Bytes held by the cache right now. */
+  get cachedBytes(): number {
+    return this.cacheBytes;
   }
 
   hostAvailable(): boolean {
@@ -126,13 +135,22 @@ export class FileFetcher {
   }
 
   private remember(path: string, data: Buffer): void {
-    if (data.length > CACHE_MAX_BYTES / 4) return;
+    if (data.length > this.cacheMaxBytes / 4) return;
+    // Two overlapping requests for the same file both get here: the old copy leaves first, with its bytes.
+    this.forget(path);
     this.cache.set(path, data);
     this.cacheBytes += data.length;
     for (const [k, v] of this.cache) {
-      if (this.cacheBytes <= CACHE_MAX_BYTES) break;
+      if (this.cacheBytes <= this.cacheMaxBytes) break;
       this.cache.delete(k);
       this.cacheBytes -= v.length;
     }
+  }
+
+  private forget(path: string): void {
+    const old = this.cache.get(path);
+    if (!old) return;
+    this.cache.delete(path);
+    this.cacheBytes -= old.length;
   }
 }
