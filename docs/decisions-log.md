@@ -1,5 +1,13 @@
 # Decisions log
 
+## 2026-12-07: Cache fixes ([PR #26](https://github.com/HoneyBearTech/habblaud/pull/26))
+
+**Delivery cache.** From the original project's `8a8ed0d`: storing a file that's already cached first removes the old copy and its size, so the total always equals what's stored. In this fork a cache hit never added to the total (upstream's other trigger), so only overlapping reads through the computer's helper could double-count. A replacement too large to cache leaves the old copy and total as they were. An optional limit and a read-only total were added so tests don't need 80 MB.
+
+**Drawing caches.** From `ebd37ae`: a full cache drops the oldest quarter (by insertion order, at least one) before adding, instead of clearing everything, which caused a redraw-everything stutter. Reads don't refresh an item, as upstream, to keep each frame's lookups cheap. Rejected: least-recently-used order (an extra delete and insert on every hit, every frame). Upstream's `efcc278` only reworded a changelog line for a feature this fork doesn't have, so it was left out.
+
+**Review findings.** Fixed: the plan's test approach and the meaning of "oldest" (plan review); a test that wouldn't catch rounding the quarter down (audit). Noted: a full drawing cache now stays between three quarters full and full, so a long session may hold a little more memory on average, within the same limits.
+
 ## 2026-12-07: Local request security fixes ([PR #25](https://github.com/HoneyBearTech/habblaud/pull/25))
 
 **Same page only for requests that change the office.** The original project's fix (`c7eb086`) refuses state-changing requests from another port of the same computer. Adapted here, the same-origin test compares the lowercased name exactly (a trailing dot is a different name) and the effective port. Other local ports pass only in development mode, which the remote listener shares because both use one guard. Rejected: adding `localhost` to `HABBLAUD_ALLOWED_HOSTS` as the fix for a blocked tool (names there ignore the port, so it would undo the fix).
