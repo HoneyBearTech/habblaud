@@ -30,9 +30,12 @@ export function parseReleaseArgs(argv: string[]): ReleaseArgs {
 /**
  * Text of the `## [version]` section of the CHANGELOG (without the title and without the links at the end), or
  * undefined if there is no section or if it is empty.
+ * Nothing from the `original-project-history` marker line onward counts: the numbering restarted there.
  */
 export function changelogSection(changelog: string, version: string): string | undefined {
-  const lines = changelog.split(/\r?\n/);
+  const all = changelog.split(/\r?\n/);
+  const history = all.findIndex((l) => l.startsWith('<!-- original-project-history:'));
+  const lines = history < 0 ? all : all.slice(0, history);
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const head = new RegExp(`^## \\[?v?${escaped}\\]?(?:\\s|$)`);
   const start = lines.findIndex((l) => head.test(l));

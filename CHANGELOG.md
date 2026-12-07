@@ -70,6 +70,8 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
 - **This fork's own releases.** The new-version check and the project's links (README, contributing guide, plugins)
   now point at this fork, HoneyBearTech/habblaud, whose own releases start at 0.1.0.
 
+<!-- original-project-history: the sections below are the original project's releases; release notes are never taken from them. -->
+
 ## [1.0.3] - 2026-10-16
 
 ### Fixed
