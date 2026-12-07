@@ -1,4 +1,5 @@
 // Pure functions of scripts/docker-up.ts (importing the module doesn't start anything).
+import { spawnSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +28,10 @@ import {
   isDockerDesktop,
   isPrivateGroup,
   localAccountsOnly,
+  filesOnly,
+  readNsswitch,
+  getentLookup,
+  type AccountLookup,
   keyNeedsGroup,
   parseArgs,
   isStrictlyInside,
@@ -597,16 +602,83 @@ describe('docker-up: the local key of the Codex hook', () => {
     expect(isPrivateGroup(1001, 1001, 'mine:x: :\n', PASSWD)).toBe(false);
   });
 
-  it('isPrivateGroup with nsswitch.conf: only files, compat and systemd let the local files decide', () => {
-    for (const ok of ['', 'passwd: files\ngroup: files\n', 'passwd:   files systemd\ngroup: compat [NOTFOUND=return] files\n', '# group: sss\nhosts: files dns\n']) {
+  /** A getent that answers like the local files (`group`/`passwd` texts), or that fails (undefined). */
+  const getent =
+    (group: string | undefined = GROUP, passwd: string | undefined = PASSWD): AccountLookup =>
+    (db, key) => {
+      if (db === 'passwd') return passwd;
+      if (group === undefined) return undefined;
+      const rows = group.split('\n').filter((l) => key === undefined || l.split(':')[2] === key);
+      return rows.length ? `${rows.join('\n')}\n` : undefined;
+    };
+
+  it('isPrivateGroup with nsswitch.conf: only files, compat and systemd (checked through getent) are allowed', () => {
+    for (const ok of ['', 'passwd: files\ngroup: files\n', 'passwd:   files systemd\ngroup: compat [NOTFOUND=return] files\ninitgroups: files\n', '# group: sss\nhosts: files dns\n']) {
       expect(localAccountsOnly(ok), JSON.stringify(ok)).toBe(true);
-      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, ok)).toBe(true);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, ok, getent())).toBe(true);
     }
-    for (const bad of ['passwd: files sss\ngroup: files sss\n', 'passwd: files\ngroup: files ldap\n', 'group: files winbind\n', 'passwd: compat nis\n', 'passwd: files [SUCCESS=return] altfiles\n']) {
+    for (const bad of [
+      'passwd: files sss\ngroup: files sss\n',
+      'passwd: files\ngroup: files ldap\n',
+      'group: files winbind\n',
+      'passwd: compat nis\n',
+      'passwd: files [SUCCESS=return] altfiles\n',
+      // initgroups counts too (supplementary groups can come from there).
+      'passwd: files\ngroup: files\ninitgroups: files ldap\n',
+      'initgroups: sss [NOTFOUND=return] files\n',
+    ]) {
       expect(localAccountsOnly(bad), JSON.stringify(bad)).toBe(false);
-      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, bad)).toBe(false);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, bad, getent())).toBe(false);
       // hookKeyAccess keeps 0600 with the warning.
-      expect(hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch: bad })).toMatchObject({ mode: 0o600, warning: expect.stringMatching(/can't be told from the local files/) });
+      expect(hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch: bad, lookup: getent() })).toMatchObject({
+        mode: 0o600,
+        warning: expect.stringMatching(/can't be confirmed/),
+      });
+    }
+  });
+
+  it("isPrivateGroup asks the system's lookup (getent): another member or primary-group user from any source keeps 0600", () => {
+    const access = (nsswitch: string | null, lookup?: AccountLookup) =>
+      hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch, lookup });
+    const systemd = 'passwd: files systemd\ngroup: files systemd\n';
+    // A normal private group: 0640 with group_add.
+    expect(access(systemd, getent())).toEqual({ mode: 0o640, groupAdd: 1001 });
+    expect(access('', getent())).toEqual({ mode: 0o640, groupAdd: 1001 });
+    // getent lists another member of the group (from a source the files don't show).
+    expect(access(systemd, getent('someone:x:1001:someone,dynuser\n'))).toMatchObject({ mode: 0o600, warning: expect.any(String) });
+    // getent lists another user with the group as primary group.
+    expect(access(systemd, getent(GROUP, `${PASSWD}dynuser:x:61234:1001::/:/usr/sbin/nologin\n`))).toMatchObject({ mode: 0o600, warning: expect.any(String) });
+    // getent missing or failing: fail closed, unless nsswitch says files/compat only (or there is no nsswitch.conf).
+    const failing: AccountLookup = () => undefined;
+    const groupOnly: AccountLookup = (db, key) => (db === 'group' ? getent()(db, key) : undefined);
+    for (const broken of [undefined, failing, groupOnly, getent('other:x:2000:\n')]) {
+      expect(access(systemd, broken)).toMatchObject({ mode: 0o600, warning: expect.any(String) });
+      expect(access('passwd: compat\ngroup: files\ninitgroups: files\n', broken)).toEqual({ mode: 0o640, groupAdd: 1001 });
+      expect(access('', broken)).toEqual({ mode: 0o640, groupAdd: 1001 });
+    }
+    // An nsswitch.conf that exists but can't be read: 0600, whatever getent says.
+    expect(access(null, getent())).toMatchObject({ mode: 0o600, warning: expect.any(String) });
+    expect(filesOnly('passwd: files systemd\n')).toBe(false);
+    expect(filesOnly('')).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'linux' || spawnSync('getent', ['group', '0']).status !== 0)("getentLookup asks this computer's getent; a failure is undefined", () => {
+    expect(getentLookup('group', String(process.getgid!()))).toMatch(new RegExp(`^[^:]*:[^:]*:${process.getgid!()}:`));
+    expect(getentLookup('group', 'no-such-group-habblaud-test')).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('readNsswitch: missing = "" (local files), unreadable = null', () => {
+    const tmp = tempDir();
+    try {
+      expect(readNsswitch(join(tmp.dir, 'none.conf'))).toBe('');
+      const f = join(tmp.dir, 'nsswitch.conf');
+      writeFileSync(f, 'passwd: files\n');
+      expect(readNsswitch(f)).toBe('passwd: files\n');
+      chmodSync(f, 0o000);
+      expect(readNsswitch(f)).toBeNull();
+      expect(readNsswitch(tmp.dir)).toBeNull();
+    } finally {
+      tmp.cleanup();
     }
   });
 

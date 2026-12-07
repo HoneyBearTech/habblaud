@@ -507,53 +507,107 @@ export function keyNeedsGroup(platform: NodeJS.Platform, hostUid: number | undef
   return platform === 'linux' && !dockerDesktop && hostUid !== undefined && hostUid !== CONTAINER_UID;
 }
 
+/** The sources nsswitch.conf lists for passwd, group and initgroups (the `[...]` actions dropped); a database with no line is left out. */
+function nsswitchSources(nsswitch: string): string[] {
+  const out: string[] = [];
+  for (const raw of nsswitch.split(/\r?\n/)) {
+    const m = /^\s*(passwd|group|initgroups)\s*:(.*)$/.exec(raw.replace(/#.*/, ''));
+    if (m) out.push(...m[2].replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter(Boolean));
+  }
+  return out;
+}
+
 /**
- * Do the passwd and group lookups come only from local files, by the text of /etc/nsswitch.conf? Only the sources
- * `files`, `compat` and `systemd` count (the `[...]` actions are ignored); anything else (sss, ldap, winbind, nis...)
- * means the local files don't tell every member. No file, or no line for them: the system's default, the files.
+ * Do the passwd, group and initgroups lookups use only sources whose members Habblaud can check, by the text of
+ * /etc/nsswitch.conf? `files` and `compat` (the local files) and `systemd` (its users and groups show up in the
+ * system's own lookup, getent, which isPrivateGroup also asks). Anything else (sss, ldap, winbind, nis...) means no.
+ * An empty text (no file) or no line for them: the system's default, the files.
  */
 export function localAccountsOnly(nsswitch: string): boolean {
-  for (const raw of nsswitch.split(/\r?\n/)) {
-    const m = /^\s*(passwd|group)\s*:(.*)$/.exec(raw.replace(/#.*/, ''));
-    if (!m) continue;
-    const sources = m[2].replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter(Boolean);
-    if (sources.some((src) => !['files', 'compat', 'systemd'].includes(src))) return false;
+  return nsswitchSources(nsswitch).every((src) => ['files', 'compat', 'systemd'].includes(src));
+}
+
+/** Only the local files (`files`, `compat`) for passwd, group and initgroups: then /etc/group and /etc/passwd say everything. */
+export function filesOnly(nsswitch: string): boolean {
+  return nsswitchSources(nsswitch).every((src) => src === 'files' || src === 'compat');
+}
+
+/**
+ * The system's own account lookup (`getent <db> [key]`, every source nsswitch.conf lists): its output, or undefined
+ * when it is missing or fails.
+ */
+export type AccountLookup = (db: 'group' | 'passwd', key?: string) => string | undefined;
+
+/** getent on this computer (AccountLookup). */
+export function getentLookup(db: 'group' | 'passwd', key?: string): string | undefined {
+  const r = spawnSync('getent', key === undefined ? [db] : [db, key], { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : undefined;
+}
+
+/** /etc/nsswitch.conf: its text, '' when there is none (glibc then uses the local files), null when it exists but can't be read. */
+export function readNsswitch(file = '/etc/nsswitch.conf'): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as { code?: unknown }).code === 'ENOENT' ? '' : null;
   }
+}
+
+const accountRows = (db: string) =>
+  db
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.trimStart().startsWith('#'))
+    .map((l) => l.split(':'));
+const numericId = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v.trim()) ? Number(v) : undefined);
+
+/**
+ * What the system's own lookup says about the group `gid`: false = another member (`getent group <gid>`) or another
+ * user with it as primary group (`getent passwd`); true = only `me`; undefined = it couldn't be asked (getent missing
+ * or failing, or the group unknown to it).
+ */
+function lookupSaysPrivate(gid: number, uid: number, me: string, lookup: AccountLookup): boolean | undefined {
+  const group = lookup('group', String(gid));
+  if (group === undefined) return undefined;
+  const rows = accountRows(group).filter((f) => f.length >= 3 && numericId(f[2]) === gid);
+  if (!rows.length) return undefined;
+  if (rows.some((g) => (g[3] ?? '').split(',').some((m) => m.trim() && m.trim() !== me))) return false;
+  const passwd = lookup('passwd');
+  if (passwd === undefined) return undefined;
+  if (accountRows(passwd).some((f) => f.length >= 4 && numericId(f[3]) === gid && numericId(f[2]) !== uid)) return false;
   return true;
 }
 
 /**
- * Is the group `gid` the user `uid`'s alone (a private group), by the texts of /etc/group and /etc/passwd? Every
- * /etc/group row with that GID (a group may be split over several rows) lists no member but the user, and no other
- * /etc/passwd user has it as primary group. Only then may the hook key be 0640. When membership can't be told from the
- * local files, no: a group or user missing from them (an unreadable file), NIS `+`/`-` lines, or nsswitch.conf listing
- * another source for passwd or group (localAccountsOnly).
+ * Is the group `gid` the user `uid`'s alone (a private group)? Only then may the hook key be 0640. All of:
+ * - nsswitch.conf (`nsswitch`; null = it exists but can't be read: no) lists for passwd, group and initgroups only
+ *   sources that can be checked (localAccountsOnly);
+ * - by the texts of /etc/group and /etc/passwd: every /etc/group row with that GID (a group may be split over several
+ *   rows) lists no member but the user, no other /etc/passwd user has it as primary group, and no NIS `+`/`-` lines;
+ * - the system's own lookup (`lookup`, getent: every source) shows no other member and no other user with it as
+ *   primary group. When it can't be asked, no, unless nsswitch.conf lists only the local files (filesOnly).
  */
-export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string, nsswitch = ''): boolean {
-  if (!localAccountsOnly(nsswitch)) return false;
-  const rows = (db: string) =>
-    db
-      .split(/\r?\n/)
-      .filter((l) => l.trim() && !l.trimStart().startsWith('#'))
-      .map((l) => l.split(':'));
-  const passwd = rows(passwdDb);
-  const group = rows(groupDb);
+export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string, nsswitch: string | null = '', lookup?: AccountLookup): boolean {
+  if (nsswitch === null || !localAccountsOnly(nsswitch)) return false;
+  const passwd = accountRows(passwdDb);
+  const group = accountRows(groupDb);
   if ([...passwd, ...group].some((f) => /^[+-]/.test(f[0]))) return false;
-  const id = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v.trim()) ? Number(v) : undefined);
   const users = passwd.filter((f) => f.length >= 4);
-  const me = users.find((f) => id(f[2]) === uid)?.[0];
-  const groups = group.filter((f) => f.length >= 3 && id(f[2]) === gid);
+  const me = users.find((f) => numericId(f[2]) === uid)?.[0];
+  const groups = group.filter((f) => f.length >= 3 && numericId(f[2]) === gid);
   if (!me || !groups.length) return false;
   const members = groups.flatMap((g) => (g[3] ?? '').split(',').map((m) => m.trim()).filter(Boolean));
   if (members.some((m) => m !== me)) return false;
-  return !users.some((f) => id(f[3]) === gid && id(f[2]) !== uid);
+  if (users.some((f) => numericId(f[3]) === gid && numericId(f[2]) !== uid)) return false;
+  const system = lookup ? lookupSaysPrivate(gid, uid, me, lookup) : undefined;
+  return system ?? filesOnly(nsswitch);
 }
 
 /**
  * How the hook key is lent to the container: `mode` of the key on the host and, when the container reads it through
  * its group, `groupAdd` (that group, for group_add). `gid` = the group the key file really has. `nsswitch`: the text
- * of /etc/nsswitch.conf. `warning`: the container needs the group and the group isn't yours alone (or that can't be
- * told from the local files), so the key stays 0600 and the container can't read it.
+ * of /etc/nsswitch.conf (null = unreadable); `lookup`: the system's account lookup (getent). `warning`: the container
+ * needs the group and the group isn't yours alone (or that can't be confirmed), so the key stays 0600 and the
+ * container can't read it.
  */
 export function hookKeyAccess(o: {
   platform: NodeJS.Platform;
@@ -562,14 +616,15 @@ export function hookKeyAccess(o: {
   dockerDesktop: boolean;
   groupDb: string;
   passwdDb: string;
-  nsswitch?: string;
+  nsswitch?: string | null;
+  lookup?: AccountLookup;
 }): { mode: number; groupAdd?: number; warning?: string } {
   if (!keyNeedsGroup(o.platform, o.uid, o.dockerDesktop)) return { mode: 0o600 };
-  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb, o.nsswitch)) return { mode: 0o640, groupAdd: o.gid };
+  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb, o.nsswitch, o.lookup)) return { mode: 0o640, groupAdd: o.gid };
   return {
     mode: 0o600,
     warning: tr(
-      "the Codex hook key's group isn't yours alone (or that can't be told from the local files), so the key stays readable only by you (0600) and the container's user (uid {0}) can't read it: Codex hook events and approvals will be refused in the container. Run docker:up as a user with uid {0}, or with a primary group of your own.",
+      "the Codex hook key's group isn't yours alone (or that can't be confirmed), so the key stays readable only by you (0600) and the container's user (uid {0}) can't read it: Codex hook events and approvals will be refused in the container. Run docker:up as a user with uid {0}, or with a primary group of your own.",
       [CONTAINER_UID],
     ),
   };
@@ -831,7 +886,8 @@ export function prepareHookKey(o: {
   dockerDesktop: boolean;
   groupDb: string;
   passwdDb: string;
-  nsswitch?: string;
+  nsswitch?: string | null;
+  lookup?: AccountLookup;
 }): { file?: string; gid?: number; warnings: string[] } {
   const file = join(o.dir, HOOK_KEY_FILE);
   const refused = (problem: HookKeyResult['problem']) => ({
@@ -878,7 +934,8 @@ function ensureHookKey(dockerDesktop: boolean): { file?: string; gid?: number } 
     dockerDesktop,
     groupDb: readText('/etc/group'),
     passwdDb: readText('/etc/passwd'),
-    nsswitch: readText('/etc/nsswitch.conf'),
+    nsswitch: readNsswitch(),
+    lookup: getentLookup,
   });
   for (const w of r.warnings) warn(w);
   return { file: r.file, gid: r.gid };
