@@ -473,7 +473,7 @@ if (config.remote) {
     caFile: remote.tls?.caFile,
   });
   // Right away (not only once the port listens): a mistyped proxy address leaves the brake shared again.
-  for (const bad of remote.trustProxyInvalid) log.warn(tr('   Remote access: HABBLAUD_REMOTE_TRUST_PROXY ignores "{0}" (not an IP address).', [bad]));
+  for (const bad of remote.trustProxyInvalid) log.warn(tr('   Remote access: HABBLAUD_REMOTE_TRUST_PROXY ignores "{0}" (not an exact IP address, or link-local or with a zone).', [bad]));
   remoteListener = startRemoteListener(
     remote,
     (req, res) => {
