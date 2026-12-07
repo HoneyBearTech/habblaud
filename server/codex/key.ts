@@ -5,7 +5,7 @@
 // server checks age, reuse and proof (in constant time) and answers with its own proof of the same nonce, so the hook
 // knows it is talking to the Habblaud of this computer, and not to whoever took the port. Nothing here throws.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, type Stats, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { tr } from '../../shared/i18n';
 
@@ -20,10 +20,12 @@ const NONCE_RE = /^(\d{1,16})\.[0-9a-f]{32}$/;
 const PROOF_RE = /^[0-9a-f]{64}$/;
 
 /**
- * Why there is no key: `missing` = no file (and none was created); `invalid` = something that is not a 32-byte file
- * (it is never overwritten: someone has to delete it); `unreadable` = a key file that couldn't be read or created.
+ * Why there is no key: `missing` = no file (and none was created); `invalid` = something that is not a 32-byte
+ * regular file (it is never overwritten: someone has to delete it); `insecure` = a symlink, a file owned by someone
+ * else, or a key whose mode gives more access than asked for and couldn't be fixed; `unreadable` = a key file that
+ * couldn't be read or created.
  */
-export type HookKeyProblem = 'missing' | 'invalid' | 'unreadable';
+export type HookKeyProblem = 'missing' | 'invalid' | 'insecure' | 'unreadable';
 
 export interface HookKeyResult {
   /** `<dir>/codex-hook.key`. */
@@ -32,70 +34,92 @@ export interface HookKeyResult {
   problem?: HookKeyProblem;
 }
 
-/** The key in `file`: a Buffer only with exactly 32 bytes; 'invalid' with another size; undefined if unreadable. */
-function readKey(file: string): Buffer | 'invalid' | undefined {
-  try {
-    const key = readFileSync(file);
-    return key.length === KEY_BYTES ? key : 'invalid';
-  } catch (err) {
-    return (err as { code?: unknown }).code === 'EISDIR' ? 'invalid' : undefined;
-  }
-}
+/** open() flags: never through a symlink, never waiting on a FIFO (0 where the system doesn't have them). */
+const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
+const errCode = (err: unknown) => (err as { code?: unknown }).code;
 
 /**
- * Leaves the key with exactly `mode`, if it is a regular file (not a symlink) owned by the user of this process
- * (outside Windows, where the mode says nothing): fixes an older, more open key (0644), gives or takes the group's
- * read (0640 from docker:up, for the container) and makes readable again a key of ours whose mode was wrong (0000).
- * A key owned by someone else (the one mounted in the container) stays as it is.
+ * Reads an existing key. `secure` (the host): the file must be a regular file of ours; its mode is put back to `mode`
+ * first (also from an unreadable 0000, before opening it), and a chmod that fails, or a mode that still isn't `mode`,
+ * refuses the key. Without `secure` (the file mounted read-only in the container, whose owner and mode are the host's),
+ * only regular file and size count. Outside Windows only: there the owner and the mode say nothing.
  */
-function fixMode(file: string, mode: number): void {
+function readExisting(file: string, mode: number, secure: boolean): HookKeyResult {
+  const uid = process.getuid?.();
+  const checkOwner = secure && uid !== undefined;
+  let st: Stats;
   try {
-    const st = lstatSync(file);
-    if (st.isFile() && st.uid === process.getuid?.() && (st.mode & 0o777) !== mode) chmodSync(file, mode);
-  } catch {
-    // No stat or no chmod: the key stays as it is.
+    st = lstatSync(file);
+  } catch (err) {
+    return { file, problem: errCode(err) === 'ENOENT' ? 'missing' : 'unreadable' };
+  }
+  if (st.isSymbolicLink()) return { file, problem: 'insecure' };
+  if (!st.isFile() || st.size !== KEY_BYTES) return { file, problem: 'invalid' };
+  if (checkOwner && st.uid !== uid) return { file, problem: 'insecure' };
+  if (checkOwner && (st.mode & 0o777) !== mode) {
+    try {
+      chmodSync(file, mode);
+    } catch {
+      return { file, problem: 'insecure' };
+    }
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, OPEN_FLAGS);
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) return { file, problem: 'invalid' };
+    if (checkOwner && (fst.uid !== uid || (fst.mode & 0o777) !== mode)) return { file, problem: 'insecure' };
+    // At most one byte more than a key: a file that grew in the meantime is never read whole.
+    const buf = Buffer.alloc(KEY_BYTES + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buf.length; n += r) r = readSync(fd, buf, n, buf.length - n, n);
+    return n === KEY_BYTES ? { file, key: Buffer.from(buf.subarray(0, KEY_BYTES)) } : { file, problem: 'invalid' };
+  } catch (err) {
+    return { file, problem: errCode(err) === 'ELOOP' ? 'insecure' : 'unreadable' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
 /**
- * Reads `<dir>/codex-hook.key` (32 bytes). create=true creates it (random) if it is missing, in a folder created only
- * for you (0700). mode: the key's mode (0600; 0640 when the group needs to read it, on Linux without Docker Desktop),
- * applied also to an existing key of ours, before reading it (so a key of ours left unreadable, 0000, is read again).
- * repair=false never changes the mode (the key mounted read-only in the container).
+ * Publishes a new key atomically: 32 random bytes in a temporary file of the same folder (0600), linked to the final
+ * name (link() fails if it already exists, so nothing is overwritten), then the temporary file goes. Whoever finds
+ * the final file always sees the whole key; a second process that loses the race keeps the winner's.
+ * false = couldn't create (the caller reads whatever is there).
+ */
+function publishKey(dir: string, file: string): boolean {
+  const tmp = join(dir, `.${HOOK_KEY_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, randomBytes(KEY_BYTES), { mode: 0o600, flag: 'wx' });
+    linkSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Reads `<dir>/codex-hook.key` (32 bytes). create=true creates it (random, born 0600) if it is missing, in a folder
+ * created only for you (0700). mode: the key's mode (0600; 0640 when the group needs to read it, on Linux without
+ * Docker Desktop), applied also to an existing key of ours, before reading it. repair=false (the key mounted
+ * read-only in the container) never changes the mode and doesn't check owner or mode.
  * dir = `~/.habblaud` on the host; in Docker, the folder of the mounted file (`HABBLAUD_CODEX_HOOK_KEY`).
- * Anything that is not a 32-byte file is never overwritten, not even with create: it stays invalid until someone
- * deletes it.
+ * Anything that is not a 32-byte regular file is never overwritten, not even with create: it stays refused until
+ * someone deletes it.
  */
 export function readHookKey(dir: string, opts: { create?: boolean; mode?: number; repair?: boolean } = {}): HookKeyResult {
   const file = join(dir, HOOK_KEY_FILE);
   const mode = opts.mode ?? 0o600;
-  const repair = opts.repair ?? true;
-  let exists = true;
-  try {
-    const st = statSync(file);
-    if (!st.isFile() || st.size !== KEY_BYTES) return { file, problem: 'invalid' };
-  } catch (err) {
-    if ((err as { code?: unknown }).code !== 'ENOENT') return { file, problem: 'unreadable' };
-    exists = false;
-  }
-  if (exists) {
-    if (repair) fixMode(file, mode);
-    const key = readKey(file);
-    return typeof key === 'string' || !key ? { file, problem: key ?? 'unreadable' } : { file, key };
-  }
-  if (!opts.create) return { file, problem: 'missing' };
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const fresh = randomBytes(KEY_BYTES);
-    // 'wx': only creates; if another process (the server or docker:up) created it in the meantime, theirs counts.
-    writeFileSync(file, fresh, { mode, flag: 'wx' });
-    // The umask may have taken the group's read from 0640.
-    fixMode(file, mode);
-    return { file, key: fresh };
-  } catch {
-    const key = readKey(file);
-    return typeof key === 'string' || !key ? { file, problem: key ?? 'unreadable' } : { file, key };
-  }
+  const secure = opts.repair ?? true;
+  const r = readExisting(file, mode, secure);
+  if (r.problem !== 'missing' || !opts.create) return r;
+  publishKey(dir, file);
+  // The new key (or, if another process won the race, its key), with the mode asked for.
+  return readExisting(file, mode, secure);
 }
 
 /** The key of readHookKey, or undefined (missing, invalid or unreadable). */
@@ -109,8 +133,8 @@ export const HOOK_KEY_ENV = 'HABBLAUD_CODEX_HOOK_KEY';
 /**
  * The key at server start. Only with Codex in the office (`codex`): without it, nothing is read, created or logged.
  * Outside Docker, `<home>/.habblaud/codex-hook.key`, created if missing (mode 0600, also put back on an existing key of
- * ours). In Docker, only read from the file docker:up mounts (HABBLAUD_CODEX_HOOK_KEY, named codex-hook.key), never
- * created or changed. `warning`: what to log when there is no key.
+ * ours; a link, a file of someone else or a mode that can't be fixed is refused). In Docker, only read from the file
+ * docker:up mounts (HABBLAUD_CODEX_HOOK_KEY, named codex-hook.key), never created or changed. `warning`: what to log when there is no key.
  */
 export function startupHookKey(o: { codex: boolean; inDocker: boolean; home: string; env: NodeJS.ProcessEnv }): { key?: Buffer; warning?: string } {
   if (!o.codex) return {};
@@ -121,7 +145,9 @@ export function startupHookKey(o: { codex: boolean; inDocker: boolean; home: str
       warning:
         r.problem === 'invalid'
           ? tr('Codex: {0} is not a valid hook key (it must be a 32-byte file). Delete it and restart Habblaud to create a new one; until then, Codex approvals stay in the terminal.', [r.file])
-          : tr("Codex: couldn't read or create the hook key {0}; Codex approvals stay in the terminal.", [r.file]),
+          : r.problem === 'insecure'
+            ? tr("Codex: {0} is not a safe hook key (it must be a regular file, not a link, owned by you and readable only by you, and its mode couldn't be fixed). Fix or delete it and restart Habblaud; until then, Codex approvals stay in the terminal.", [r.file])
+            : tr("Codex: couldn't read or create the hook key {0}; Codex approvals stay in the terminal.", [r.file]),
     };
   }
   const file = o.env[HOOK_KEY_ENV]?.trim();
@@ -129,7 +155,7 @@ export function startupHookKey(o: { codex: boolean; inDocker: boolean; home: str
   if (r?.key) return { key: r.key };
   return {
     warning:
-      r?.problem === 'invalid'
+      r?.problem === 'invalid' || r?.problem === 'insecure'
         ? tr('Codex: the hook key mounted in the container is not valid (it must be a 32-byte file). Delete ~/.habblaud/{0} on your computer and run npm run docker:up again; until then, Codex hook events and approvals are refused.', [HOOK_KEY_FILE])
         : tr('Codex: no hook key in the container ({0}); Codex hook events and approvals are refused. Run npm run docker:up again.', [HOOK_KEY_ENV]),
   };

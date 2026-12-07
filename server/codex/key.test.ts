@@ -1,7 +1,8 @@
 // Local key of the Codex hook (codex/key.ts): a 32-byte file in <dir>/codex-hook.key (created with mode 0600 only with
 // create), its mode put back on a key of ours (also one left unreadable), never touching a file of another size or of
 // another owner; the HMAC proof per role and the nonce checker (age, reuse, proof in constant time). Synthetic keys.
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from '../test/fixtures';
@@ -13,8 +14,14 @@ const HEX = '0123456789abcdef0123456789abcdef';
 const T0 = 1_700_000_000_000;
 const nonceAt = (at: number, hex = HEX) => `${at}.${hex}`;
 const noModes = process.platform === 'win32';
-/** root reads any file whatever its mode: the "unreadable" cases only make sense for another user. */
-const isRoot = process.getuid?.() === 0;
+const hasMkfifo = (() => {
+  try {
+    execFileSync('sh', ['-c', 'command -v mkfifo'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -128,19 +135,36 @@ describe('loadHookKey', () => {
     expect(modeOf(file)).toBe(0o644);
   });
 
-  it.skipIf(noModes)('a key owned by someone else stays as it is: read if it can be, "unreadable" if not', () => {
+  it.skipIf(noModes)('a key owned by someone else is refused ("insecure") and left as it is', () => {
     const d = dir();
     const file = keyFile(d, KEY, 0o644);
     const me = process.getuid!();
     // The file is "someone else's" for this process.
     vi.spyOn(process, 'getuid').mockReturnValue(me + 1);
-    expect(loadHookKey(d)!.equals(KEY)).toBe(true);
+    expect(readHookKey(d, { create: true })).toEqual({ file, problem: 'insecure' });
     expect(modeOf(file)).toBe(0o644);
-    if (!isRoot) {
-      chmodSync(file, 0o000);
-      expect(readHookKey(d, { create: true })).toEqual({ file, problem: 'unreadable' });
-      expect(modeOf(file)).toBe(0o000);
-    }
+    expect(readFileSync(file).equals(KEY)).toBe(true);
+    // In the container (repair: false) the owner and the mode are the host's: the key is read.
+    expect(loadHookKey(d, { repair: false })!.equals(KEY)).toBe(true);
+  });
+
+  it.skipIf(noModes)('a symlink in place of the key is refused ("insecure"), even pointing at a valid key of ours, and never replaced', () => {
+    const d = dir();
+    const real = keyFile(join(d, 'elsewhere'), KEY, 0o644);
+    const file = join(d, HOOK_KEY_FILE);
+    symlinkSync(real, file);
+    expect(readHookKey(d, { create: true })).toEqual({ file, problem: 'insecure' });
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+    // The target was not touched (no chmod through the link).
+    expect(modeOf(real)).toBe(0o644);
+  });
+
+  it.skipIf(noModes || !hasMkfifo)('a FIFO in place of the key: refused at once, without waiting for a writer', () => {
+    const d = dir();
+    mkdirSync(d, { recursive: true });
+    const file = join(d, HOOK_KEY_FILE);
+    execFileSync('mkfifo', [file]);
+    expect(readHookKey(d, { create: true })).toEqual({ file, problem: 'invalid' });
   });
 });
 

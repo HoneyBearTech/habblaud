@@ -3413,4 +3413,5 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "couldn't read or create {0}; Codex hook events and approvals will be refused in the container.": "não consegui ler nem criar {0}; os eventos e as aprovações do hook do Codex vão ser recusados no container.",
   "Codex hook key: mounts {0} at {1}, read-only.": "Chave do hook do Codex: monta {0} em {1}, somente leitura.",
   "Codex hook key with mode 0640: the container's user (uid {0}) is another one and reads it through the group {1}.": "Chave do hook do Codex com modo 0640: o usuário do container (uid {0}) é outro e a lê pelo grupo {1}.",
+  "Codex: {0} is not a safe hook key (it must be a regular file, not a link, owned by you and readable only by you, and its mode couldn't be fixed). Fix or delete it and restart Habblaud; until then, Codex approvals stay in the terminal.": "Codex: {0} não é uma chave do hook segura (precisa ser um arquivo comum, não um link, seu e legível só por você, e não consegui corrigir o modo dela). Corrija ou apague-a e reinicie o Habblaud; até lá, as aprovações do Codex ficam no terminal.",
 };
