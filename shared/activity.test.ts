@@ -241,7 +241,15 @@ describe('masked secrets', () => {
     const yaml = "secret:\n\t'fake-value-456'";
     expect(maskSecrets(json)).toBe('{\n  "password":\n    "***"\n}');
     expect(maskSecrets(yaml)).toBe("secret:\n\t'***'");
-    for (const s of [json, yaml]) expect(maskSecrets(maskSecrets(s))).toBe(maskSecrets(s));
+    // Line breaks before the separator too (valid JSON), also with CRLF.
+    const before = '{"password"\n:\n  "fake-pass-123"}';
+    const crlf = '{\r\n  "password"\r\n  :\r\n  "fake-pass-123"\r\n}';
+    expect(maskSecrets(before)).toBe('{"password"\n:\n  "***"}');
+    expect(maskSecrets(crlf)).toBe('{\r\n  "password"\r\n  :\r\n  "***"\r\n}');
+    for (const s of [json, yaml, before, crlf]) expect(maskSecrets(maskSecrets(s))).toBe(maskSecrets(s));
+    // Unquoted, a line break before the separator still ends it.
+    expect(maskSecrets('# the token\n= npm test')).toBe('# the token\n= npm test');
+    expect(describeCommand('# the token\n= npm test').detail).toBe('# the token = npm test');
     // Unquoted, it stays on its own line.
     expect(maskSecrets('# set the token:\nterraform plan')).toBe('# set the token:\nterraform plan');
   });
@@ -259,6 +267,10 @@ describe('masked secrets', () => {
     maskSecrets(`"password":${'\n  '.repeat(5_400)}`);
     maskSecrets(`token:${' \n\t'.repeat(5_400)}x`);
     maskSecrets('token:\n '.repeat(2_300));
+    // 16 KiB of line breaks between the name and its separator, with and without a quote at the end.
+    maskSecrets(`"password"${'\n'.repeat(16_000)}:`);
+    maskSecrets(`"password"${'\n'.repeat(16_000)}:"x"`);
+    maskSecrets(`"password"${'\r\n'.repeat(8_000)}`);
     describeCommand(`curl -H "Authorization:${' \t'.repeat(8_000)}***"`);
     expect(performance.now() - start).toBeLessThan(500);
   });
