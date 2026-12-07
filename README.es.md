@@ -1090,6 +1090,7 @@ Más detalles del servidor en [`server/README.md`](server/README.md).
 | `<conta>/sessions/` | `/claude/<conta>/sessions` (solo lectura) | Sesiones abiertas y sus estados. |
 | `<conta>/projects/` | `/claude/<conta>/projects` (solo lectura) | Transcripts de las sesiones y de los subagentes. |
 | `~/.habblaud/usage/` | `/usage` (solo lectura) | Uso capturado por el mod (o por el tap de statusline) y `antigravity-usage.json` del [ayudante de uso de Antigravity](#uso-de-antigravity). |
+| `~/.habblaud/codex-hook.key` | `/keys/codex-hook.key` (solo lectura) | Solo con Codex: la clave del hook de Codex (`docker:up` la crea si falta). En el contenedor, cada llamada del hook de Codex llega por la red de Docker y solo vale con la prueba de esta clave. En Linux sin Docker Desktop, cuando tu uid no es el del usuario del contenedor (1000), la clave queda legible por su grupo (modo 0640) y el contenedor se une a ese grupo, solo cuando tus cuentas están únicamente en los archivos locales (`files`/`compat` en `/etc/nsswitch.conf`) y el grupo es solo tuyo; si no, la clave queda en 0600, `docker:up` avisa y los eventos del hook de Codex no llegan a Habblaud en Docker (las aprobaciones se quedan en la terminal): ejecuta `docker:up` con el uid 1000, o ejecuta Habblaud fuera de Docker. |
 | volumen `habblaud-data` | `/data` | Datos del propio Habblaud (nombres de los personajes, línea de tiempo del timelapse y estadísticas de Mi día). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (solo lectura) | Solo después de `npm run remote:setup`: el certificado y la clave del servidor del [celular con inicio de sesión](#celular-con-inicio-de-sesión-y-https-aprobar-solicitudes) (nunca la clave de la CA). |
 
@@ -1197,7 +1198,16 @@ los pasa al contenedor.
   el `auth.json`, el `config.toml`, el entorno del shell (`shell_snapshots/`), el historial de prompts, los logs ni las
   bases de datos de Codex, y no muestra los ids de la cuenta de ChatGPT. `npm run codex:install` solo agrega grupos al
   `hooks.json` (con copia de seguridad; los de otras apps se quedan en su lugar) y guarda `~/.habblaud/codex-hook.json`;
-  la aprobación de los hooks siempre es tuya, en `/hooks`. Los hooks solo hablan con `127.0.0.1`. Los mensajes a Codex
+  la aprobación de los hooks siempre es tuya, en `/hooks`. Los hooks solo hablan con `127.0.0.1`. Habblaud y el hook
+  de Codex comparten una clave secreta, `~/.habblaud/codex-hook.key` (solo tú puedes leerla): el hook firma cada
+  llamada con ella y solo actúa ante una respuesta firmada por Habblaud, así que otro programa que ocupe el puerto de
+  Habblaud mientras está detenido no puede aprobar nada (la aprobación se queda en la terminal). En Docker, los eventos
+  y las aprobaciones de Codex solo valen con esa firma, así que nadie en la red puede falsificarlos. Esto protege contra
+  programas que no pueden leer la clave: cualquier programa que se ejecute con tu propio usuario puede leerla y, así,
+  hacerse pasar por Habblaud. Si tienes más de una copia de Habblaud, después de actualizar comprueba qué hook ejecuta
+  Codex: el `command` de los hooks de Habblaud en el `hooks.json` de Codex (o `/hooks` en Codex) muestra su ruta, y
+  `npm run codex:status` en la copia que usas avisa cuando los hooks apuntan a otra (`npm run codex:install` en ella los
+  vuelve a apuntar). Los mensajes a Codex
   tienen la misma advertencia que los de Claude Code: cualquier programa de esta máquina que hable con Habblaud puede
   dejar un mensaje en la cola de una sesión.
 - **Lo que aparece en pantalla:** resúmenes de las actividades (herramienta, archivo, comando o consulta), títulos de

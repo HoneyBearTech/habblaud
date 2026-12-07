@@ -1104,6 +1104,7 @@ Plus de détails sur le serveur dans [`server/README.md`](server/README.md).
 | `<conta>/sessions/` | `/claude/<conta>/sessions` (lecture seule) | Sessions ouvertes et leurs statuts. |
 | `<conta>/projects/` | `/claude/<conta>/projects` (lecture seule) | Transcripts des sessions et des sous-agents. |
 | `~/.habblaud/usage/` | `/usage` (lecture seule) | Utilisation capturée par le mod (ou par la dérivation de statusline) et `antigravity-usage.json` de l'[assistant d'usage d'Antigravity](#usage-dantigravity). |
+| `~/.habblaud/codex-hook.key` | `/keys/codex-hook.key` (lecture seule) | Seulement avec Codex : la clé du hook de Codex (`docker:up` la crée si elle manque). Dans le conteneur, chaque appel du hook de Codex arrive par le réseau de Docker et ne compte qu'avec la preuve de cette clé. Sous Linux sans Docker Desktop, quand votre uid n'est pas celui de l'utilisateur du conteneur (1000), la clé devient lisible par son groupe (mode 0640) et le conteneur rejoint ce groupe, seulement si vos comptes sont uniquement dans les fichiers locaux (`files`/`compat` dans `/etc/nsswitch.conf`) et que ce groupe est à vous seul ; sinon la clé reste en 0600, `docker:up` vous prévient et les événements du hook de Codex n'atteignent pas Habblaud dans Docker (les approbations restent dans le terminal) : lancez `docker:up` avec l'uid 1000, ou lancez Habblaud hors de Docker. |
 | volume `habblaud-data` | `/data` | Données propres à Habblaud (noms des personnages, chronologie du timelapse et statistiques de Ma journée). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (lecture seule) | Seulement après `npm run remote:setup` : le certificat et la clé du serveur du [téléphone avec connexion](#téléphone-avec-connexion-et-https-valider-les-demandes) (jamais la clé de la CA). |
 
@@ -1218,7 +1219,16 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
   journaux ni les bases de données de Codex, et n'affiche pas les identifiants du compte ChatGPT. `npm run codex:install`
   ne fait qu'ajouter des groupes dans `hooks.json` (avec sauvegarde ; ceux des autres applis restent à leur place) et
   écrit `~/.habblaud/codex-hook.json` ; la validation des hooks vous revient toujours, dans `/hooks`. Les hooks ne
-  parlent qu'à `127.0.0.1`. Les messages à Codex appellent le même avertissement que ceux de Claude Code : n'importe
+  parlent qu'à `127.0.0.1`. Habblaud et le hook de Codex partagent une clé secrète, `~/.habblaud/codex-hook.key`
+  (vous seul pouvez la lire) : le hook signe chaque appel avec elle et n'agit que sur une réponse signée par Habblaud,
+  donc un autre programme qui prendrait le port de Habblaud pendant qu'il est arrêté ne peut rien approuver
+  (l'approbation reste dans le terminal). Dans Docker, les événements et les approbations de Codex ne comptent qu'avec
+  cette signature, donc personne sur le réseau ne peut les falsifier. Cela protège contre les programmes qui ne peuvent
+  pas lire la clé : tout programme qui tourne sous votre propre utilisateur peut la lire et donc se faire passer pour
+  Habblaud. Si vous avez plusieurs copies de Habblaud, après une mise à jour vérifiez quel hook Codex exécute : la
+  `command` des hooks de Habblaud dans le `hooks.json` de Codex (ou `/hooks` dans Codex) montre son chemin, et
+  `npm run codex:status` dans la copie que vous utilisez signale quand les hooks pointent vers une autre
+  (`npm run codex:install` dans celle-ci les fait pointer à nouveau vers elle). Les messages à Codex appellent le même avertissement que ceux de Claude Code : n'importe
   quel programme de cette machine qui parle à Habblaud peut déposer un message dans la file d'une session.
 - **Ce qui apparaît à l'écran :** des résumés des activités (outil, fichier, commande ou requête), les titres des
   sessions, les tâches et les statistiques (et, dans le terminal, la conversation). N'exposez pas le port sur des réseaux

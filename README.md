@@ -1044,6 +1044,7 @@ More server details in [`server/README.md`](server/README.md).
 | `<account>/sessions/` | `/claude/<account>/sessions` (read-only) | Open sessions and their status. |
 | `<account>/projects/` | `/claude/<account>/projects` (read-only) | Transcripts of the sessions and subagents. |
 | `~/.habblaud/usage/` | `/usage` (read-only) | Usage captured by the mod (or by the statusline tap), and `antigravity-usage.json` from the [Antigravity usage helper](#antigravity-usage). |
+| `~/.habblaud/codex-hook.key` | `/keys/codex-hook.key` (read-only) | Only with Codex: the Codex hook key (`docker:up` creates it if missing). In the container, every call from the Codex hook arrives through Docker's network and only counts with proof of this key. On Linux without Docker Desktop, when your uid isn't the container user's (1000), the key becomes readable by its group (mode 0640) and the container joins that group, only when your accounts live in the local files alone (`files`/`compat` in `/etc/nsswitch.conf`) and the group is yours alone; otherwise the key stays 0600, `docker:up` warns, and Codex hook events don't reach Habblaud in Docker (approvals stay in the terminal): run `docker:up` as uid 1000, or run Habblaud outside Docker. |
 | `habblaud-data` volume | `/data` | Habblaud's own data (character names, the timelapse timeline and the My day stats). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (read-only) | Only after `npm run remote:setup`: the server certificate and key of the [phone with login](#phone-with-login-and-https-approving-requests) (never the CA key). |
 
@@ -1144,7 +1145,15 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   `config.toml`, the shell environment (`shell_snapshots/`), the prompt history, the logs or the Codex databases, and doesn't
   show the ChatGPT account ids. `npm run codex:install` only adds groups to `hooks.json` (with a backup; those from
   other apps stay where they are) and writes `~/.habblaud/codex-hook.json`; approving the hooks is always up to you, in
-  `/hooks`. The hooks only talk to `127.0.0.1`. Messages to Codex carry the same warning as those to Claude Code: any
+  `/hooks`. The hooks only talk to `127.0.0.1`. Habblaud and the Codex hook share a secret key,
+  `~/.habblaud/codex-hook.key` (only you can read it): the hook signs every call with it, and only acts on an answer
+  signed by Habblaud, so another program that takes Habblaud's port while it is stopped can't approve anything (the
+  approval stays in the terminal). In Docker, Codex events and approvals only count with that signature, so no one on
+  the network can fake them. This protects against programs that can't read the key: any program running as your own
+  user can read it, and so could act as Habblaud. If you keep more than one copy of Habblaud, after updating check
+  which copy's hook Codex runs: the `command` of the Habblaud hooks in Codex's `hooks.json` (or `/hooks` in Codex)
+  shows its path, and `npm run codex:status` in the copy you use says when the hooks point to another one
+  (`npm run codex:install` there points them back). Messages to Codex carry the same warning as those to Claude Code: any
   program on this machine that talks to Habblaud can leave a message in a session's queue.
 - **What shows up on screen:** activity summaries (tool, file, command or query), session titles,
   tasks and stats (and, in the terminal, the conversation). Don't expose the port on networks you don't

@@ -18,9 +18,19 @@
 // 3. only on PermissionRequest: registers the request in POST /api/permissions (provider "codex") and waits for the
 //    decision in GET /api/permissions/:id/wait up to the wait in the file (default 25 s, between 5 and 120). Approved:
 //    prints the allow decision; denied: deny with the reason. Anything else ("answer in the terminal", timed out,
-//    Habblaud down or with no page open): exits without printing anything and Codex follows the normal approval.
+//    Habblaud down or with no page open, an answer without Habblaud's proof): exits without printing anything and
+//    Codex follows the normal approval.
 //    Note: Codex only shows the approval in the terminal AFTER the hook ends (meanwhile, the terminal shows the
 //    hook's statusMessage).
+//
+// Proof (the port is not enough: with Habblaud stopped, any program can take it): the hook reads the local key in
+// ~/.habblaud/codex-hook.key (32 bytes; the server creates it, and in Docker docker:up creates it on the host). Every
+// call carries a new one-time number (`<epoch ms>.<16 bytes hex>`, x-habblaud-nonce) and the proof
+// HMAC-SHA256(key, "hook:<nonce>") (x-habblaud-proof); the Habblaud of this computer answers with
+// HMAC-SHA256(key, "server:<nonce>"). Only a 201 or a decision whose answer carries that proof counts, and the request
+// is only registered if the answer to the event carried it too. Without the key (or with an unreadable one, or one of
+// the wrong size), the events go without proof and the PermissionRequest exits without deciding: the request stays in
+// the terminal.
 //
 // Rules: plain Node (22+), only `node:*`, no dependencies; never hangs or breaks the session: every error = exit
 // with 0 and no output (never with 2, which in Codex denies the request). Never prints updatedInput,
@@ -28,7 +38,8 @@
 // events, nothing goes to stdout (on UserPromptSubmit and SessionStart it would become model context). Only talks
 // to 127.0.0.1.
 // HABBLAUD_HOOK_DEBUG=1 writes what happens to stderr.
-import { readFileSync, realpathSync } from 'node:fs';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +51,11 @@ export const MIN_WAIT_S = 5;
 export const MAX_WAIT_S = 120;
 /** Configuration file, in ~/.habblaud (the installer writes it). */
 export const CONFIG_FILE = 'codex-hook.json';
+/** Local key of the hook, in ~/.habblaud (the same as server/codex/key.ts: 32 raw bytes). */
+export const KEY_FILE = 'codex-hook.key';
+export const NONCE_HEADER = 'x-habblaud-nonce';
+export const PROOF_HEADER = 'x-habblaud-proof';
+const KEY_BYTES = 32;
 /** Events sent to Habblaud (PermissionRequest too, before registering the request). */
 export const OBSERVED = new Set(['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop', 'PermissionRequest']);
 /** Deadline for sending an event: Habblaud answers right away (and the hook can't delay Codex). */
@@ -88,6 +104,57 @@ export function readConfig(env = process.env) {
     port: validPort(filePort) ? filePort : validPort(envPort) ? envPort : DEFAULT_PORT,
     waitMs: (Number.isFinite(wait) && wait > 0 ? Math.min(MAX_WAIT_S, Math.max(MIN_WAIT_S, wait)) : DEFAULT_WAIT_S) * 1_000,
   };
+}
+
+/**
+ * The hook's local key (~/.habblaud/codex-hook.key); undefined = missing, unreadable or not trusted. Only a regular
+ * file of exactly 32 bytes; outside Windows, also owned by this user and readable by no one else (0600, or 0640 when
+ * docker:up lets the key's private group read it). The path is checked with lstat first (a link, a FIFO or a file of
+ * another size is refused before opening, on every platform), then opened without following a link and without
+ * waiting on a FIFO where the system has those flags (O_NOFOLLOW, O_NONBLOCK; Windows has neither), and checked again
+ * with fstat: the same file as the lstat, still a 32-byte regular file. At most 33 bytes are read.
+ * `fsConstants`: the open() flags of this system (a test can leave some out).
+ */
+export function readKey(env = process.env, fsConstants = constants) {
+  let fd;
+  try {
+    const file = join(env.HOME || homedir(), '.habblaud', KEY_FILE);
+    const before = lstatSync(file);
+    if (before.isSymbolicLink() || !before.isFile() || before.size !== KEY_BYTES) return undefined;
+    const flags = (fsConstants.O_RDONLY ?? 0) | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    fd = openSync(file, flags);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size !== KEY_BYTES) return undefined;
+    // Swapped between lstat and open (without O_NOFOLLOW a link would have been followed): refused.
+    if (st.ino !== before.ino || st.dev !== before.dev) return undefined;
+    const uid = process.getuid?.();
+    if (uid !== undefined && (st.uid !== uid || (st.mode & 0o037) !== 0)) return undefined;
+    const buf = Buffer.alloc(KEY_BYTES + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buf.length; n += r) r = readSync(fd, buf, n, buf.length - n, n);
+    return n === KEY_BYTES ? Buffer.from(buf.subarray(0, KEY_BYTES)) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Nothing to do.
+      }
+    }
+  }
+}
+
+/** HMAC-SHA256(key, `${role}:${nonce}`) in hex, like the server's keyProof (server/codex/key.ts). */
+export function keyProof(key, role, nonce) {
+  return createHmac('sha256', key).update(`${role}:${nonce}`).digest('hex');
+}
+
+/** The answer proves it came from the Habblaud of this computer: `header` = the server's proof for this call's nonce. */
+export function provesServer(key, nonce, header) {
+  if (typeof header !== 'string' || !/^[0-9a-f]{64}$/.test(header)) return false;
+  return timingSafeEqual(Buffer.from(header, 'hex'), Buffer.from(keyProof(key, 'server', nonce), 'hex'));
 }
 
 /**
@@ -175,13 +242,24 @@ function readStdin() {
   });
 }
 
-/** Request to the local Habblaud; null = down, timed out or unreadable response. */
-async function call(base, method, path, body, timeoutMs) {
+/**
+ * Request to the local Habblaud; null = down, timed out or unreadable response. With the key, it carries a new nonce
+ * and the hook's proof; `proven` = the answer carried the server's proof for that nonce (without a key, never).
+ */
+async function call(base, method, path, body, timeoutMs, key) {
   try {
+    const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
+    const nonce = key ? `${Date.now()}.${randomBytes(16).toString('hex')}` : undefined;
+    if (nonce) {
+      headers[NONCE_HEADER] = nonce;
+      headers[PROOF_HEADER] = keyProof(key, 'hook', nonce);
+    }
     const res = await fetch(`${base}${path}`, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      // Only Habblaud's own answer counts: a redirect (to another port or address) is an error, never followed.
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
@@ -191,7 +269,7 @@ async function call(base, method, path, body, timeoutMs) {
     } catch {
       json = undefined;
     }
-    return { status: res.status, json };
+    return { status: res.status, json, proven: !!nonce && provesServer(key, nonce, res.headers.get(PROOF_HEADER)) };
   } catch (err) {
     debug(`${method} ${path}: ${err?.name ?? 'error'} ${err?.message ?? ''}`);
     return null;
@@ -215,20 +293,28 @@ export async function run(env = process.env, stdinText) {
     if (!OBSERVED.has(event)) return undefined;
 
     const cfg = readConfig(env);
+    const key = readKey(env);
     const codexHome = codexHomeOf(env, input);
     const account = accountOf(codexHome);
     const base = `http://127.0.0.1:${cfg.port}`;
-    const sent = await call(base, 'POST', '/api/codex/events', eventBody(input, account, codexHome), event === 'SessionEnd' ? SESSION_END_TIMEOUT_MS : EVENT_TIMEOUT_MS);
-    debug(`${event}: ${sent ? `${sent.status} ${JSON.stringify(sent.json ?? null)}` : 'Habblaud down'}`);
+    const sent = await call(base, 'POST', '/api/codex/events', eventBody(input, account, codexHome), event === 'SessionEnd' ? SESSION_END_TIMEOUT_MS : EVENT_TIMEOUT_MS, key);
+    debug(`${event}: ${sent ? `${sent.status} ${JSON.stringify(sent.json ?? null)}${sent.proven ? ' (proven)' : ''}` : 'Habblaud down'}`);
     if (event !== 'PermissionRequest' || typeof input.tool_name !== 'string' || !input.tool_name) return undefined;
     // No answer even to the event: Habblaud is down (or hung); the approval goes on in the terminal.
     if (!sent) return undefined;
+    // Without the key, or the event answered without the server's proof: no way to know it is the Habblaud of this
+    // computer (it may be whoever took the port). Never decides; doesn't even register (the card would have no one to
+    // hear the answer).
+    if (!key || !sent.proven) {
+      debug(key ? "answer without Habblaud's proof: the terminal counts" : `no key in ~/.habblaud/${KEY_FILE}: the terminal counts`);
+      return undefined;
+    }
 
     // The wait counts from the start of the hook (Codex only shows the approval in the terminal when it ends).
     const deadline = startedAt + cfg.waitMs;
-    const reg = await call(base, 'POST', '/api/permissions', permissionBody(input, account, codexHome, Math.max(0, deadline - Date.now())), REGISTER_TIMEOUT_MS);
-    if (!reg || reg.status !== 201 || typeof reg.json?.id !== 'string') {
-      debug(`not diverted (${reg ? `${reg.status} ${JSON.stringify(reg.json ?? null)}` : 'Habblaud down'})`);
+    const reg = await call(base, 'POST', '/api/permissions', permissionBody(input, account, codexHome, Math.max(0, deadline - Date.now())), REGISTER_TIMEOUT_MS, key);
+    if (!reg || reg.status !== 201 || !reg.proven || typeof reg.json?.id !== 'string') {
+      debug(`not diverted (${reg ? `${reg.status} ${JSON.stringify(reg.json ?? null)}${reg.proven ? '' : ', no proof'}` : 'Habblaud down'})`);
       return undefined;
     }
     const id = encodeURIComponent(reg.json.id);
@@ -239,8 +325,9 @@ export async function run(env = process.env, stdinText) {
         return undefined;
       }
       const waitS = Math.max(0.05, Math.min(POLL_S, left / 1_000));
-      const r = await call(base, 'GET', `/api/permissions/${id}/wait?timeout=${waitS}`, undefined, waitS * 1_000 + 5_000);
-      if (!r || r.status !== 200) return undefined;
+      const r = await call(base, 'GET', `/api/permissions/${id}/wait?timeout=${waitS}`, undefined, waitS * 1_000 + 5_000, key);
+      // Without the server's proof, not even "pending" counts: whoever answered is not the Habblaud of this computer.
+      if (!r || r.status !== 200 || !r.proven) return undefined;
       if (r.json?.status === 'pending') continue;
       debug(`answer: ${JSON.stringify(r.json)}`);
       return decisionOutput(r.json);

@@ -6,12 +6,20 @@
 //   GET  /api/permissions/:id/wait        (hook)    long-poll: {status: pending | decided | released}
 //   GET  /api/permissions/:id             (page)    detail with the arguments (command, diff...)
 //   POST /api/permissions/:id/decision    (page)    {behavior: allow | deny | terminal | answer, message?, answers?, ...}
+//
+// The Codex hook's calls (registering with provider "codex" and waiting for the requests it registered) go through the
+// hook's guard (verifyHookCall, codex/http.ts): outside Docker through the loopback, and in Docker always with the
+// nonce and the proof of the hook's local key (otherwise 403, with no effect at all); with the proof, the answer
+// carries the server's, without which the hook decides nothing. The Claude hook's calls never: they keep the usual lock.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { type CodexHookAuth, verifyHookCall } from '../codex/http';
 import { HttpError, readJson, sendJson } from '../http/app';
 import { InvalidRequest, parseDecision, WAIT_MAX_MS, type PermissionRegistry } from './registry';
 import { tr } from '../../shared/i18n';
 
 const ITEM = /^\/api\/permissions\/([^/]+)(?:\/(wait|decision))?$/;
+/** Without the process's guard: only the loopback outside Docker (no key, no proof counts). */
+const LOOPBACK_ONLY: CodexHookAuth = { key: undefined, check: () => false, inDocker: false };
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {
   res.setHeader('Allow', allow);
@@ -32,15 +40,29 @@ export function waitMs(url: URL): number {
   return Math.min(WAIT_MAX_MS, Math.max(50, raw * 1_000));
 }
 
-export function createPermissionRoutes(registry: PermissionRegistry): (req: IncomingMessage, res: ServerResponse, path: string) => void {
-  const register = async (req: IncomingMessage, res: ServerResponse) => {
-    const body = await readJson(req);
-    const r = registry.register(body);
-    if ('skip' in r) sendJson(res, 200, { skip: r.skip });
-    else sendJson(res, 201, r);
+export function createPermissionRoutes(
+  registry: PermissionRegistry,
+): (req: IncomingMessage, res: ServerResponse, path: string, codexHook?: CodexHookAuth) => void {
+  /** A Codex hook call: false = refused (already answered 403). With the proof, the answer already carries the server's. */
+  const codexAllowed = (req: IncomingMessage, res: ServerResponse, codexHook: CodexHookAuth | undefined): boolean => {
+    if (verifyHookCall(req, res, codexHook ?? LOOPBACK_ONLY) !== 'denied') return true;
+    sendJson(res, 403, { error: tr("Codex hook requests are only accepted from the computer running Habblaud (in Docker, with the hook key's proof)") });
+    return false;
   };
 
-  const wait = (req: IncomingMessage, res: ServerResponse, id: string) => {
+  const register = async (req: IncomingMessage, res: ServerResponse, codexHook: CodexHookAuth | undefined) => {
+    const body = await readJson(req);
+    const codex = !!body && typeof body === 'object' && (body as { provider?: unknown }).provider === 'codex';
+    if (codex && !codexAllowed(req, res, codexHook)) return;
+    const r = registry.register(body);
+    if ('skip' in r) return sendJson(res, 200, { skip: r.skip });
+    sendJson(res, 201, r);
+  };
+
+  const wait = (req: IncomingMessage, res: ServerResponse, id: string, codexHook: CodexHookAuth | undefined) => {
+    // The registry's own record says whether the request is Codex's, for as long as it exists (also once decided, until
+    // the decision is delivered): the guard and the signed answer follow it, including the final decision.
+    if (registry.isCodex(id) && !codexAllowed(req, res, codexHook)) return;
     const w = registry.wait(id, waitMs(new URL(req.url ?? '/', 'http://localhost')));
     if (!w) return sendJson(res, 404, { error: tr('unknown request') });
     req.socket.setTimeout(0);
@@ -77,11 +99,11 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
     }
   };
 
-  return (req, res, path) => {
+  return (req, res, path, codexHook) => {
     const method = req.method ?? 'GET';
     if (path === '/api/permissions') {
       if (method !== 'POST') return methodNotAllowed(res, 'POST');
-      register(req, res).catch((err) => fail(res, err));
+      register(req, res, codexHook).catch((err) => fail(res, err));
       return;
     }
     const m = ITEM.exec(path);
@@ -94,7 +116,7 @@ export function createPermissionRoutes(registry: PermissionRegistry): (req: Inco
     }
     if (m[2] === 'wait') {
       if (method !== 'GET') return methodNotAllowed(res, 'GET');
-      return wait(req, res, id);
+      return wait(req, res, id, codexHook);
     }
     if (m[2] === 'decision') {
       if (method !== 'POST') return methodNotAllowed(res, 'POST');

@@ -459,6 +459,14 @@ export class PermissionRegistry {
     return { id, expiresAt: info.expiresAt + EXPIRY_GRACE_MS };
   }
 
+  /**
+   * Whether a known request came from the Codex hook (`provider: "codex"`), for its whole life in the registry: open,
+   * and also decided or released until its outcome is delivered. False for an unknown id.
+   */
+  isCodex(id: string): boolean {
+    return this.pending.get(id)?.codex === true;
+  }
+
   /** Full detail of an open request (with the arguments), or undefined. */
   detail(id: string): PermissionRequestInfo | undefined {
     const p = this.pending.get(id);

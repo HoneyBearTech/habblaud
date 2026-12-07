@@ -3,20 +3,55 @@
 // SubagentStart, SubagentStop and SessionEnd arrive here with the account and go to the Codex source (CodexLive),
 // which updates the agent right away, without waiting for the conversation to reach the file. The events only
 // observe (the answer never goes back to the session), but they only count when they come from the computer itself:
-// the lock (local Host and, outside Docker, connection through the loopback) is checked in http/app.ts (the hook
-// runs on the Mac and talks to 127.0.0.1; in Docker, through the published port). The guard (http/guard.ts) has
-// already required JSON.
+// local Host (http/app.ts) and the guard of verifyHookCall, below. The hook runs on the computer and talks to
+// 127.0.0.1: outside Docker, through the loopback; in Docker, through the published port, and there every call needs
+// the one-time number and the proof of the hook's local key (codex/key.ts). The guard (http/guard.ts) has already
+// required JSON.
 //
 //   POST /api/codex/events   (hook)   {account?, codexHome?, event: <hook stdin, texts cut short>}: 200 {ok}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAbsolute, resolve } from 'node:path';
 import type { AccountEntry } from '../accounts/service';
-import { HttpError, readJson, sendJson } from '../http/app';
+import { HttpError, isLoopbackAddress, readJson, sendJson } from '../http/app';
 import { errMsg, log } from '../log';
 import type { CodexLive } from '../sources/codex/live';
 import { tr } from '../../shared/i18n';
+import { keyProof, NONCE_HEADER, PROOF_HEADER } from './key';
 
 type Rec = Record<string, unknown>;
+
+/** Guard of the Codex hook calls: one per process (http/app.ts creates it), the same on every route the hook uses. */
+export interface CodexHookAuth {
+  /** The hook's local key (codex/key.ts); undefined = missing or unreadable. */
+  key: Buffer | undefined;
+  /** createProofChecker(key): a single set of seen nonces, so a nonce can't count twice, not even on different routes. */
+  check: (nonce: string | undefined, proof: string | undefined) => boolean;
+  inDocker: boolean;
+}
+
+/**
+ * Checks a call of the Codex hook (the route has already checked the local Host). It only reads headers and the
+ * socket: the events route calls it before reading the body; a route that only knows from the body that the call is
+ * from Codex may call it after readJson.
+ * - 'proof': valid nonce and hook proof; the response already carries `x-habblaud-proof` = keyProof(key, 'server', nonce);
+ * - 'loopback': no valid proof, but outside Docker and through the computer's own connection (accepted, without the
+ *   server's proof: an older hook);
+ * - 'denied': neither (the route answers 403).
+ * Outside Docker, a connection from outside the loopback is always refused, with or without proof (the hook runs on the
+ * same computer). In Docker every call needs the proof, also one through the container's loopback (the hook always runs
+ * outside the container). The server's proof is only sent for a valid hook proof: never for just any nonce.
+ */
+export function verifyHookCall(req: IncomingMessage, res: ServerResponse, auth: CodexHookAuth): 'proof' | 'loopback' | 'denied' {
+  const local = isLoopbackAddress(req.socket.remoteAddress);
+  if (!local && !auth.inDocker) return 'denied';
+  const nonce = req.headers[NONCE_HEADER];
+  const proof = req.headers[PROOF_HEADER];
+  if (auth.key && typeof nonce === 'string' && typeof proof === 'string' && auth.check(nonce, proof)) {
+    res.setHeader(PROOF_HEADER, keyProof(auth.key, 'server', nonce));
+    return 'proof';
+  }
+  return local && !auth.inDocker ? 'loopback' : 'denied';
+}
 
 export interface CodexHookEvent {
   /** Account computed by the hook (basename of CODEX_HOME). */
@@ -62,7 +97,7 @@ export function codexAccountOf(entries: readonly AccountEntry[], account: string
   return account;
 }
 
-/** Handles POST /api/codex/events (method and Host already checked). `ok` = the Codex source made use of the event. */
+/** Handles POST /api/codex/events (method, Host and verifyHookCall already checked). `ok` = the Codex source made use of the event. */
 export async function handleCodexEvent(
   req: IncomingMessage,
   res: ServerResponse,

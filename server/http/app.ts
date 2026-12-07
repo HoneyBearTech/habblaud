@@ -3,7 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { NAME_MAX, parseAppearanceParts, parseCharacterName, parseSeed } from '../../shared/appearance';
 import type { AccessInfo, AgentInfo, ModSummary, OfficeSnapshot, SourceInfo, UpdateStatus } from '../../shared/types';
 import type { AccountsService } from '../accounts/service';
-import { handleCodexEvent } from '../codex/http';
+import { type CodexHookAuth, handleCodexEvent, verifyHookCall } from '../codex/http';
+import { createProofChecker } from '../codex/key';
 import type { DayStatsService } from '../history/daystats';
 import type { Office } from '../model/office';
 import type { CodexLive } from '../sources/codex/live';
@@ -43,9 +44,12 @@ export interface ApiDeps {
   timeline?: (req: IncomingMessage, res: ServerResponse, url: URL) => boolean;
   /**
    * Routes of /api/permissions (answering through the office, server/permissions/http.ts). They only exist with
-   * local bind (ServerConfig.terminal); the local Host lock is checked here before calling them.
+   * local bind (ServerConfig.terminal); the local Host lock is checked here before calling them. `codexHook` is the
+   * guard of the Codex hook calls, the same as POST /api/codex/events (a single set of nonces): only the Codex hook's
+   * calls (provider 'codex') check it with verifyHookCall (codex/http.ts) and refuse 'denied' with 403. The Claude
+   * hook's calls never do: they keep the usual lock.
    */
-  permissions?: (req: IncomingMessage, res: ServerResponse, path: string) => void;
+  permissions?: (req: IncomingMessage, res: ServerResponse, path: string, codexHook: CodexHookAuth) => void;
   /**
    * Routes of the messages through the office (/api/messages, the plugin's inbox at /api/mod/inbox and the Codex
    * helper's at /api/codex/bridge/*, server/messages/http.ts). They only exist with ServerConfig.messages (the
@@ -59,10 +63,17 @@ export interface ApiDeps {
   pty?: (req: IncomingMessage, res: ServerResponse, path: string) => void;
   /**
    * Live Codex source: receives the events of the Codex hooks (POST /api/codex/events, server/codex/http.ts). Without
-   * it the route answers {ok: false}. Only with local Host and, outside Docker, a connection through the loopback (the
-   * events only observe: they do not depend on the terminal lock).
+   * it the route answers {ok: false}. Only with local Host and the hook's guard (verifyHookCall: outside Docker, through
+   * the loopback; in Docker, always with the nonce and proof of the hook's local key); the events only observe: they do
+   * not depend on the terminal lock.
    */
   codexLive?: CodexLive;
+  /**
+   * Local key of the Codex hook (server/codex/key.ts): outside Docker, ~/.habblaud/codex-hook.key; in Docker, the file
+   * docker:up mounts. Without it, no Codex hook call is accepted in Docker, and outside Docker only through the loopback,
+   * without the server's proof.
+   */
+  codexHookKey?: Buffer;
   /** New agent through the office (/api/spawn and, for the host helper, /api/host/spawn/*; server/spawn/spawn.ts). */
   spawn?: SpawnService;
   /** Folders suggested in "New agent" (GET /api/spawn/folders; spawn/folders.ts): recent projects. */
@@ -106,7 +117,7 @@ const CHARACTER_ROUTE = /^\/api\/agents\/([^/]+)\/character$/;
 const NOT_EDITABLE = tr('agent not found: only the main agent of an open session has an editable character');
 
 /** Connection coming from the computer itself (127.x, ::1 or ::ffff:127.x). */
-function isLoopbackAddress(addr: string | undefined): boolean {
+export function isLoopbackAddress(addr: string | undefined): boolean {
   if (!addr) return false;
   const a = addr.replace(/^::ffff:/i, '');
   return a === '::1' || /^127\./.test(a);
@@ -266,6 +277,8 @@ export function modSummary(
 export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: ServerResponse, url: URL) => boolean {
   const { office, hub, accounts } = deps;
   const terminals = deps.terminal ? deps.terminals : undefined;
+  /** Guard of the Codex hook calls: one set of nonces for the events and the permission routes. */
+  const codexHook: CodexHookAuth = { key: deps.codexHookKey, check: createProofChecker(deps.codexHookKey), inDocker: deps.inDocker };
 
   const isRemote = (req: IncomingMessage): boolean => !!deps.remote?.is(req);
   /**
@@ -451,7 +464,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       } else if (!trusted(req, 'permissions')) {
         sendJson(res, 403, { error: denied(req, tr('permission requests can only be answered from the computer running Habblaud (http://localhost or http://127.0.0.1)')) });
       } else {
-        deps.permissions(req, res, path);
+        deps.permissions(req, res, path, codexHook);
       }
       return true;
     }
@@ -484,12 +497,13 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       return true;
     }
     if (path === '/api/codex/events') {
-      // Events of the Codex hooks: they only observe, but they only count coming from the computer itself. Outside Docker
-      // the hook always connects through the loopback (the Host alone a client on the network can fake); in Docker it
-      // arrives through the published port, with the gateway's address.
+      // Events of the Codex hooks: they only observe, but they only count coming from the computer itself. The Host alone
+      // a client on the network can fake: outside Docker the hook always connects through the loopback; in Docker it
+      // arrives through the published port, with the gateway's address, and only counts with the nonce and the proof of
+      // the hook's local key (verifyHookCall), checked before the body is read.
       if (method !== 'POST') methodNotAllowed(res, 'POST');
-      else if (!trusted(req) || (!deps.inDocker && !isLoopbackAddress(req.socket.remoteAddress))) {
-        sendJson(res, 403, { error: denied(req, tr('Codex events are only accepted from the computer running Habblaud (http://localhost or http://127.0.0.1)')) });
+      else if (!trusted(req) || verifyHookCall(req, res, codexHook) === 'denied') {
+        sendJson(res, 403, { error: denied(req, tr("Codex events are only accepted from the computer running Habblaud (http://localhost or http://127.0.0.1; in Docker, with the hook key's proof)")) });
       } else handleCodexEvent(req, res, { live: deps.codexLive, entries: () => accounts.entriesOf('codex') }).catch((err) => fail(res, err));
       return true;
     }

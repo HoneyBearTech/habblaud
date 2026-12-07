@@ -29,6 +29,7 @@ import { HistorySet, SourceSet } from './sources/source';
 import { createPermissionRoutes } from './permissions/http';
 import { PermissionRegistry } from './permissions/registry';
 import { codexAccountOf } from './codex/http';
+import { startupHookKey } from './codex/key';
 import { createCodexQueueRunner, findCodexBin } from './messages/codex';
 import { createMessageRoutes } from './messages/http';
 import { MessageRegistry } from './messages/registry';
@@ -148,6 +149,11 @@ if (codex) agents.add(codex);
 // Events from the Codex hooks (POST /api/codex/events, mod/habblaud-codex/hook.mjs): they go to the live Codex source
 // (CodexLive); without it (no Codex folder or HABBLAUD_CODEX=0) the route answers {ok: false}.
 const codexLive: CodexLive | undefined = codex;
+// Local key of the Codex hook (codex/key.ts), only with Codex in the office: the proof of the hook's calls (in Docker,
+// all of them) and of Habblaud's answers to the hook. Outside Docker, ~/.habblaud/codex-hook.key, created if missing,
+// after the ~/.codetown migration above; in Docker, only read from the file docker:up mounts (HABBLAUD_CODEX_HOOK_KEY).
+const hookKey = startupHookKey({ codex: !!codex, inDocker: config.inDocker, home: config.home, env: process.env });
+if (hookKey.warning) log.warn(hookKey.warning);
 // Copilot CLI (sources/copilot/): read-only from its session files, after Codex (HABBLAUD_COPILOT=0 turns it off).
 const copilotDirs = config.copilot ? discoverCopilotDirs(process.env, config.home) : [];
 const copilot = copilotDirs.length ? new CopilotSource({ accounts, office, dirs: copilotDirs, env: process.env, home: config.home }) : undefined;
@@ -403,6 +409,7 @@ const api = createApiHandler({
     return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
   },
   codexLive,
+  codexHookKey: hookKey.key,
   stats,
   updates,
   remote: config.remote ? { is: isRemoteRequest, allows: (f) => config.remote!.allow.has(f) } : undefined,

@@ -2,7 +2,9 @@
 // /api/permissions) on a free port of 127.0.0.1, with a main agent in the session "sess-1".
 // Used by the tests of the routes and the hook (mod/habblaud-permissoes/hooks/permission-hook.mjs run as a process).
 // With `codex`, also a main Codex agent (account ".codex", thread CODEX_THREAD) and the live Codex source
-// (`codexLive`, a fake) for the Codex hook (mod/habblaud-codex/hook.mjs).
+// (`codexLive`, a fake) for the Codex hook (mod/habblaud-codex/hook.mjs); `codexHookKey` is the hook's local key
+// (server/codex/key.ts) and `inDocker` turns on the container's rule. The `x-test-remote` header swaps the address of
+// whoever connects (the server listens on 127.0.0.1), to simulate Docker's gateway.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { AccountsService } from '../accounts/service';
@@ -33,7 +35,16 @@ export interface PermissionServer {
 }
 
 export async function servePermissions(
-  opts: { enabled?: boolean; viewers?: number; demo?: boolean; registry?: Partial<RegistryOptions>; codex?: boolean; codexLive?: CodexLive } = {},
+  opts: {
+    enabled?: boolean;
+    viewers?: number;
+    demo?: boolean;
+    registry?: Partial<RegistryOptions>;
+    codex?: boolean;
+    codexLive?: CodexLive;
+    codexHookKey?: Buffer;
+    inDocker?: boolean;
+  } = {},
 ): Promise<PermissionServer> {
   const tmp = tempDir();
   const enabled = opts.enabled ?? true;
@@ -69,13 +80,17 @@ export async function servePermissions(
     accounts,
     sources: () => [],
     version: 't',
-    inDocker: false,
+    inDocker: opts.inDocker ?? false,
     terminal: enabled,
     permissions: registry ? createPermissionRoutes(registry) : undefined,
     codexLive: opts.codexLive,
+    codexHookKey: opts.codexHookKey,
   });
   const guard = createRequestGuard({ allowedHosts: new Set(['habblaud.lan']) });
   const server = http.createServer((req, res) => {
+    // Per request (keep-alive reuses the socket): the address of the test header, otherwise the loopback.
+    const remote = req.headers['x-test-remote'];
+    Object.defineProperty(req.socket, 'remoteAddress', { value: typeof remote === 'string' ? remote : '127.0.0.1', configurable: true });
     if (guard(req, res)) return;
     if (!api(req, res, new URL(req.url ?? '/', 'http://x'))) res.writeHead(404).end();
   });

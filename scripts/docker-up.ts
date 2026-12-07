@@ -16,7 +16,12 @@
 //    sessions/, archived_sessions/ and thread-writer-locks/ of each one, read-only, at /codex/<account>/... —
 //    never auth.json, config.toml, shell_snapshots/, history.jsonl, logs or the SQLite files. They go in
 //    HABBLAUD_CODEX_DIRS and, with `provider: 'codex'` and the HOST folder (where `codex queue` runs), in
-//    HABBLAUD_ACCOUNTS.
+//    HABBLAUD_ACCOUNTS. With a Codex account mounted, also the local key of the Codex hook (~/.habblaud/codex-hook.key,
+//    created if missing, after the step 3 migration; only that file, read-only) at /keys/codex-hook.key, with that path
+//    in HABBLAUD_CODEX_HOOK_KEY: in the container, every call of the hook only counts with the proof of that key. On
+//    Linux without Docker Desktop, when your uid isn't the container user's (1000) and the key's group is yours alone,
+//    the key becomes readable by that group (0640) and the container joins it (group_add); otherwise it stays 0600 and
+//    a warning says the container can't read it.
 //    Copilot CLI accounts (COPILOT_HOME or ~/.copilot with session-state/, or HABBLAUD_COPILOT_DIRS; HABBLAUD_COPILOT=0
 //    turns it off): ONLY session-state/ (folder) and open-sessions-state.json (single file, skipped if missing) of
 //    each one, read-only, at /copilot/<account>/... — never config.json, permissions-config.json, session-store.db*,
@@ -50,20 +55,21 @@
 // Antigravity 5h/weekly usage: the helper that runs on the host (npm run antigravity-usage:install) writes
 // antigravity-usage.json to the same folder; nothing more is mounted. The summary at the end says whether it is up to date.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
 import { detectCodexAccounts, discoverCodexDirs } from '../server/sources/codex/accounts';
+import { HOOK_KEY_ENV, HOOK_KEY_FILE, type HookKeyResult, readHookKey } from '../server/codex/key';
 import { copilotOverrides, CREDIT_LIMIT_ENV, detectCopilotAccounts, discoverCopilotDirs, parseCreditLimit } from '../server/sources/copilot/accounts';
 import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/sources/antigravity/accounts';
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
 import { makeClaudeRunner, MIN_CLAUDE_VERSION, readPackageVersion, updateInstalledMods, type ModUpdateResult } from './mod-install';
 import { tr } from '../shared/i18n';
 import { readEnvValue } from '../server/remote/envfile';
-import { parseWorldConfig } from '../server/config';
+import { isTruthy, parseWorldConfig } from '../server/config';
 import { ensureServerCert, remoteTargets, remoteTlsBase, tlsPaths } from '../server/remote/tls';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -100,6 +106,13 @@ export const COPILOT_MOUNTED_FILES = ['open-sessions-state.json'] as const;
 const ANTIGRAVITY_CONTAINER_ROOT = '/antigravity';
 /** The only folder of each Antigravity home that goes into the container (one SQLite database per conversation). */
 export const ANTIGRAVITY_MOUNTED_SUBDIRS = ['conversations'] as const;
+/**
+ * Where the local key of the Codex hook (server/codex/key.ts) shows up in the container. The file name has to be
+ * HOOK_KEY_FILE: the server reads the folder of HABBLAUD_CODEX_HOOK_KEY with readHookKey.
+ */
+export const CONTAINER_HOOK_KEY = posix.join('/keys', HOOK_KEY_FILE);
+/** uid of the image's `node` user (Dockerfile: `USER node`), who reads the mounted key. */
+export const CONTAINER_UID = 1000;
 const DEFAULT_PORT = 4747;
 const HEALTH_TIMEOUT_MS = 120_000;
 /** Image and data volume as Compose names them (`name: habblaud` in docker-compose.yml). */
@@ -410,10 +423,100 @@ export function codexAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
   });
 }
 
-/** HABBLAUD_CODEX turned off (0, false, off, no) in the environment of whoever runs docker:up. */
-export function codexDisabled(env: NodeJS.ProcessEnv): boolean {
-  const v = env.HABBLAUD_CODEX?.trim();
-  return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
+/** The service of docker-compose.yml whose environment the server gets. */
+const COMPOSE_SERVICE = 'habblaud';
+/** How long `docker compose config` may take; past it, the switch is unresolved. */
+export const COMPOSE_CONFIG_TIMEOUT_MS = 20_000;
+
+/** The files Compose looks for when no file is named (compose-go's defaults), base and override, in its order. */
+const COMPOSE_DEFAULT_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
+const COMPOSE_DEFAULT_OVERRIDES = ['compose.override.yaml', 'compose.override.yml', 'docker-compose.override.yaml', 'docker-compose.override.yml'];
+
+/**
+ * The Compose files of the real launch (`docker compose up` in `root`, which names no file), minus only the override
+ * docker:up generates (`override`): `COMPOSE_FILE` split by `COMPOSE_PATH_SEPARATOR` (default `:`, `;` on Windows),
+ * paths relative to `root`; without it, Compose's own defaults found in `root` (the first base file and the first
+ * override file). [] = nothing left to read.
+ */
+export function composeFilesForLookup(env: NodeJS.ProcessEnv, root: string, override: string, exists: (file: string) => boolean, platform: NodeJS.Platform = process.platform): string[] {
+  const listed = env.COMPOSE_FILE?.trim();
+  let files: string[];
+  if (listed) {
+    const sep = env.COMPOSE_PATH_SEPARATOR || (platform === 'win32' ? ';' : ':');
+    files = listed.split(sep).map((f) => f.trim()).filter(Boolean);
+  } else {
+    const base = COMPOSE_DEFAULT_FILES.find((f) => exists(join(root, f)));
+    const extra = base ? COMPOSE_DEFAULT_OVERRIDES.find((f) => exists(join(root, f))) : undefined;
+    files = [base, extra].filter((f): f is string => !!f);
+  }
+  return files.filter((f) => resolve(root, f) !== resolve(override));
+}
+
+/** What running `docker compose config` gave (the fields of spawnSync's result that count). */
+export interface ComposeRun {
+  status: number | null;
+  stdout?: string | null;
+  signal?: string | null;
+  error?: { code?: string; message?: string };
+}
+
+/** Runs `docker <args>` (the real one: spawnSync with a timeout); injectable for tests. */
+export type ComposeRunner = (args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => ComposeRun;
+
+const spawnRunner: ComposeRunner = (args, opts) =>
+  spawnSync('docker', args, { cwd: opts.cwd, env: opts.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024 }) as ComposeRun;
+
+/**
+ * Whether Codex is off in the container, from Compose's own resolved configuration: `services.habblaud.environment
+ * .HABBLAUD_CODEX` of `docker compose config --format json`, read the way the server does (empty or missing = on;
+ * otherwise on only when truthy, isTruthy). Never a guess: a run that failed, timed out or gave no configuration with
+ * that service is `unresolved` (with the reason).
+ */
+export function codexSwitchFromCompose(run: ComposeRun): { disabled: boolean } | { unresolved: string } {
+  if (run.error) return { unresolved: run.error.code === 'ETIMEDOUT' ? `timed out after ${COMPOSE_CONFIG_TIMEOUT_MS / 1000} s` : (run.error.code ?? run.error.message ?? 'error') };
+  if (run.status !== 0) return { unresolved: run.signal ? `stopped (${run.signal})` : `exit code ${run.status}` };
+  let service: unknown;
+  try {
+    service = (JSON.parse(run.stdout ?? '') as { services?: Record<string, unknown> }).services?.[COMPOSE_SERVICE];
+  } catch {
+    return { unresolved: 'output is not JSON' };
+  }
+  if (!service || typeof service !== 'object') return { unresolved: `no "${COMPOSE_SERVICE}" service` };
+  const env = (service as { environment?: unknown }).environment;
+  let raw: unknown;
+  if (Array.isArray(env)) {
+    // The list form (`- KEY=value`); the last one wins.
+    for (const item of env) if (typeof item === 'string' && item.startsWith('HABBLAUD_CODEX=')) raw = item.slice('HABBLAUD_CODEX='.length);
+  } else if (env && typeof env === 'object') {
+    raw = (env as Record<string, unknown>).HABBLAUD_CODEX;
+  }
+  const value = raw === undefined || raw === null ? '' : String(raw).trim();
+  return { disabled: !!value && !isTruthy(value) };
+}
+
+/**
+ * HABBLAUD_CODEX as the real launch will resolve it: `docker compose [-f <file>...] config --format json` in `root`
+ * with the launch's files (composeFilesForLookup: without only our override) and environment (`env` plus the
+ * HABBLAUD_PORT docker:up passes), within COMPOSE_CONFIG_TIMEOUT_MS. `unresolved` when it can't be told.
+ */
+export function resolveCodexSwitch(o: {
+  env: NodeJS.ProcessEnv;
+  port: number;
+  root: string;
+  override: string;
+  exists: (file: string) => boolean;
+  platform?: NodeJS.Platform;
+  run?: ComposeRunner;
+}): { disabled: boolean } | { unresolved: string } {
+  const files = composeFilesForLookup(o.env, o.root, o.override, o.exists, o.platform);
+  if (!files.length) return { unresolved: 'no Compose file besides the generated override' };
+  const args = ['compose', ...files.flatMap((f) => ['-f', f]), 'config', '--format', 'json'];
+  return codexSwitchFromCompose((o.run ?? spawnRunner)(args, { cwd: o.root, env: composeEnv(o.env, o.port), timeoutMs: COMPOSE_CONFIG_TIMEOUT_MS }));
+}
+
+/** The environment of every `docker compose` docker:up runs: the shell's, with its HABBLAUD_PORT (it wins over a .env). */
+function composeEnv(env: NodeJS.ProcessEnv, port: number): NodeJS.ProcessEnv {
+  return { ...env, HABBLAUD_PORT: String(port) };
 }
 
 /**
@@ -475,13 +578,145 @@ export function hostTimeZone(env: NodeJS.ProcessEnv = process.env): string | und
   return tz && /^[A-Za-z0-9_+\-]+(?:\/[A-Za-z0-9_+\-]+)*$/.test(tz) ? tz : undefined;
 }
 
+/** `docker info --format '{{.OperatingSystem}}'` says Docker Desktop (otherwise Docker Engine, e.g. "Ubuntu 24.04 LTS"). */
+export function isDockerDesktop(operatingSystem: string): boolean {
+  return /docker desktop/i.test(operatingSystem);
+}
+
+/**
+ * Does the hook key need to be read by its group (mode 0640, with the container joining that group)? Only with Docker
+ * on Linux without Docker Desktop: there the mounted file keeps its owner from the host, and with another uid the
+ * container's `node` (CONTAINER_UID) can't read a 0600 key. On Docker Desktop, file sharing takes care of the owner.
+ * The group still has to be private (isPrivateGroup).
+ */
+export function keyNeedsGroup(platform: NodeJS.Platform, hostUid: number | undefined, dockerDesktop: boolean): boolean {
+  return platform === 'linux' && !dockerDesktop && hostUid !== undefined && hostUid !== CONTAINER_UID;
+}
+
+/**
+ * Do passwd, group and initgroups come only from the local files, by the text of /etc/nsswitch.conf? Yes when there is
+ * no file (undefined; glibc then uses the files), or when it has a passwd line and a group line, and every passwd, group and
+ * initgroups line lists only `files` or `compat` (the `[...]` actions don't count; with no initgroups line, it follows
+ * group). Any other source (systemd, sss, ldap, nis, winbind...), a missing passwd or group line, or a file that
+ * can't be read (null): no.
+ */
+export function localFilesOnly(nsswitch: string | null | undefined): boolean {
+  if (nsswitch === undefined) return true;
+  if (nsswitch === null) return false;
+  const seen = new Set<string>();
+  for (const raw of nsswitch.split(/\r?\n/)) {
+    const m = /^\s*(passwd|group|initgroups)\s*:(.*)$/.exec(raw.replace(/#.*/, ''));
+    if (!m) continue;
+    seen.add(m[1]);
+    const sources = m[2].replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter(Boolean);
+    if (!sources.length || sources.some((src) => src !== 'files' && src !== 'compat')) return false;
+  }
+  return seen.has('passwd') && seen.has('group');
+}
+
+/**
+ * The system's own account lookup (`getent <db> [key]`, every source nsswitch.conf lists): its output, or undefined
+ * when it is missing or fails.
+ */
+export type AccountLookup = (db: 'group' | 'passwd', key?: string) => string | undefined;
+
+/** getent on this computer (AccountLookup). */
+export function getentLookup(db: 'group' | 'passwd', key?: string): string | undefined {
+  const r = spawnSync('getent', key === undefined ? [db] : [db, key], { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : undefined;
+}
+
+/** /etc/nsswitch.conf: its text, undefined when there is none (glibc then uses the local files), null when it exists but can't be read. */
+export function readNsswitch(file = '/etc/nsswitch.conf'): string | null | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (err) {
+    return (err as { code?: unknown }).code === 'ENOENT' ? undefined : null;
+  }
+}
+
+const accountRows = (db: string) =>
+  db
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.trimStart().startsWith('#'))
+    .map((l) => l.split(':'));
+const numericId = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v.trim()) ? Number(v) : undefined);
+
+/**
+ * Does the system's own lookup show someone else in the group `gid`: another member (`getent group <gid>`) or another
+ * user with it as primary group (`getent passwd`)? Only an extra reason to refuse: an empty or failing answer proves
+ * nothing and never grants.
+ */
+function lookupShowsOthers(gid: number, uid: number, me: string, lookup: AccountLookup): boolean {
+  const group = accountRows(lookup('group', String(gid)) ?? '').filter((f) => f.length >= 3 && numericId(f[2]) === gid);
+  if (group.some((g) => (g[3] ?? '').split(',').some((m) => m.trim() && m.trim() !== me))) return true;
+  const passwd = accountRows(lookup('passwd') ?? '');
+  return passwd.some((f) => f.length >= 4 && numericId(f[3]) === gid && numericId(f[2]) !== uid);
+}
+
+/**
+ * Is the group `gid` the user `uid`'s alone (a private group)? Only then may the hook key be 0640, and only when that
+ * can be proven from the local files, so anything else keeps 0600:
+ * - nsswitch.conf (`nsswitch`; undefined = no file, null = unreadable) lists only the local files for passwd, group and
+ *   initgroups (localFilesOnly);
+ * - by the texts of /etc/group and /etc/passwd: every /etc/group row with that GID (a group may be split over several
+ *   rows) lists no member but the user, no other /etc/passwd user has it as primary group, and no NIS `+`/`-` lines;
+ * - the system's own lookup (`lookup`, getent), if given, shows no one else either (lookupShowsOthers: it can only
+ *   refuse, never grant).
+ */
+export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string, nsswitch?: string | null, lookup?: AccountLookup): boolean {
+  if (!localFilesOnly(nsswitch)) return false;
+  const passwd = accountRows(passwdDb);
+  const group = accountRows(groupDb);
+  if ([...passwd, ...group].some((f) => /^[+-]/.test(f[0]))) return false;
+  const users = passwd.filter((f) => f.length >= 4);
+  const me = users.find((f) => numericId(f[2]) === uid)?.[0];
+  const groups = group.filter((f) => f.length >= 3 && numericId(f[2]) === gid);
+  if (!me || !groups.length) return false;
+  const members = groups.flatMap((g) => (g[3] ?? '').split(',').map((m) => m.trim()).filter(Boolean));
+  if (members.some((m) => m !== me)) return false;
+  if (users.some((f) => numericId(f[3]) === gid && numericId(f[2]) !== uid)) return false;
+  return !(lookup && lookupShowsOthers(gid, uid, me, lookup));
+}
+
+/**
+ * How the hook key is lent to the container: `mode` of the key on the host and, when the container reads it through
+ * its group, `groupAdd` (that group, for group_add). `gid` = the group the key file really has. `nsswitch`: the text
+ * of /etc/nsswitch.conf (undefined = no file, null = unreadable); `lookup`: the system's account lookup (getent, only
+ * an extra reason to refuse). `warning`: the container needs the group and it can't be proven yours alone from the
+ * local files, so the key stays 0600 and the container can't read it.
+ */
+export function hookKeyAccess(o: {
+  platform: NodeJS.Platform;
+  uid: number | undefined;
+  gid: number | undefined;
+  dockerDesktop: boolean;
+  groupDb: string;
+  passwdDb: string;
+  nsswitch?: string | null;
+  lookup?: AccountLookup;
+}): { mode: number; groupAdd?: number; warning?: string } {
+  if (!keyNeedsGroup(o.platform, o.uid, o.dockerDesktop)) return { mode: 0o600 };
+  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb, o.nsswitch, o.lookup)) return { mode: 0o640, groupAdd: o.gid };
+  return {
+    mode: 0o600,
+    warning: tr(
+      "the Codex hook key stays readable only by you (0600): its group read is given only when your accounts come from the local files alone (/etc/passwd, /etc/group; files or compat in /etc/nsswitch.conf) and the group is yours alone, and that couldn't be proven here. The container's user (uid {0}) can't read the key, so Codex hook events won't reach Habblaud in Docker and approvals stay in the terminal. To have them, run docker:up as a user with uid {0}, or run Habblaud outside Docker (npm start).",
+      [CONTAINER_UID],
+    ),
+  };
+}
+
 /**
  * `usageDir`: host folder with the usage captured by the statusline tap (already existing; real path),
  * mounted read-only at /usage. `timeZone`: the host's time zone, passed on as TZ. `codex`: mounts of the Codex
  * accounts (planCodexMounts). `copilot`: mounts of the Copilot accounts (planCopilotMounts). `copilotCreditLimit`:
  * HABBLAUD_COPILOT_CREDIT_LIMIT, already checked (copilotCreditLimit): a valid one goes in with Copilot accounts; an
  * invalid one is always written empty, so compose's pass-through of the raw value can't reach the container.
- * `antigravity`: mounts of the Antigravity accounts (planAntigravityMounts).
+ * `antigravity`: mounts of the Antigravity accounts (planAntigravityMounts). `hookKey`: real path, on the host, of
+ * the local key of the Codex hook (only that file), mounted read-only at /keys/codex-hook.key, with that path in
+ * HABBLAUD_CODEX_HOOK_KEY. `hookKeyGid`: the key's group, added to the container's process (group_add) when it only
+ * reads the key through its group (hookKeyAccess).
  */
 export function renderOverride(
   mounts: AccountMount[],
@@ -494,12 +729,15 @@ export function renderOverride(
   copilot: AccountMount[] = [],
   copilotCreditLimit: { limit?: number; invalid?: boolean } = {},
   antigravity: AccountMount[] = [],
+  hookKey?: string,
+  hookKeyGid?: number,
 ): string {
   const env: Array<[string, string]> = [
     ['HABBLAUD_CLAUDE_DIRS', mounts.map((m) => m.mountDir).join(',')],
     ['HABBLAUD_ACCOUNTS', JSON.stringify([...accountsPayload(mounts), ...codexAccountsPayload(codex), ...copilotAccountsPayload(copilot), ...antigravityAccountsPayload(antigravity)])],
   ];
   if (codex.length) env.push(['HABBLAUD_CODEX_DIRS', codex.map((m) => m.mountDir).join(',')]);
+  if (hookKey) env.push([HOOK_KEY_ENV, CONTAINER_HOOK_KEY]);
   if (copilot.length) env.push(['HABBLAUD_COPILOT_DIRS', copilot.map((m) => m.mountDir).join(',')]);
   if (antigravity.length) env.push(['HABBLAUD_ANTIGRAVITY_DIRS', antigravity.map((m) => m.mountDir).join(',')]);
   if (copilotCreditLimit.invalid) env.push([CREDIT_LIMIT_ENV, '']);
@@ -513,6 +751,8 @@ export function renderOverride(
     ...(codex.length ? ['# Codex: ONLY <folder>/sessions, <folder>/archived_sessions and <folder>/thread-writer-locks, read-only.'] : []),
     ...(copilot.length ? ['# Copilot: ONLY <folder>/session-state and <folder>/open-sessions-state.json, read-only.'] : []),
     ...(antigravity.length ? ['# Antigravity: ONLY <folder>/conversations, read-only.'] : []),
+    ...(hookKey ? ['# Codex hook key: ONLY the file ~/.habblaud/codex-hook.key, read-only.'] : []),
+    ...(hookKey && hookKeyGid !== undefined ? ["# group_add: the key's group (mode 0640), so the container's user can read the key from the host."] : []),
     'services:',
     `  ${SERVICE}:`,
     '    environment:',
@@ -520,7 +760,9 @@ export function renderOverride(
   ];
   // Compose merges these ports with the ones in docker-compose.yml.
   if (extraPorts.length) lines.push('    ports:', ...extraPorts.map((p) => `      - ${yamlString(p)}`));
+  if (hookKey && hookKeyGid !== undefined) lines.push('    group_add:', `      - ${yamlString(String(hookKeyGid))}`);
   const binds = [...mounts, ...codex, ...copilot, ...antigravity].flatMap((m) => m.binds);
+  if (hookKey) binds.push({ source: hookKey, target: CONTAINER_HOOK_KEY });
   if (usageDir) binds.push({ source: usageDir, target: CONTAINER_USAGE_DIR });
   // Remote access: ONLY the server certificate's folder (the CA key stays on the host).
   if (remoteTlsDir) binds.push({ source: remoteTlsDir, target: CONTAINER_REMOTE_TLS_DIR });
@@ -696,6 +938,90 @@ function ensureUsageDir(): string | undefined {
   }
 }
 
+/** Text of a system file (/etc/group, /etc/passwd); empty if it can't be read. */
+function readText(file: string): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Prepares the local key of the Codex hook in `dir` (on the host, ~/.habblaud; server/codex/key.ts) for the container.
+ * A new key is born 0600; only then, by the group the file really has (it may inherit a setgid folder's group), is
+ * the group read decided (hookKeyAccess), the same way for a key that already exists. Only a secured key counts: a
+ * symlink, something that isn't a 32-byte regular file, a file owned by someone else or a mode that can't be put
+ * right refuses it. `file` = the real path to mount; `gid` = the group for group_add; `warnings` = what to say.
+ * `uid`: the host's uid for the container's rule (keyNeedsGroup); the file's owner is always checked against this
+ * process.
+ */
+export function prepareHookKey(o: {
+  dir: string;
+  platform: NodeJS.Platform;
+  uid: number | undefined;
+  dockerDesktop: boolean;
+  groupDb: string;
+  passwdDb: string;
+  nsswitch?: string | null;
+  lookup?: AccountLookup;
+}): { file?: string; gid?: number; warnings: string[] } {
+  const file = join(o.dir, HOOK_KEY_FILE);
+  const refused = (problem: HookKeyResult['problem'], createError?: string) => ({
+    warnings: [
+      createError
+        ? tr("couldn't create {0} ({1}); Codex hook events and approvals will be refused in the container.", [file, createError])
+        : problem === 'invalid'
+          ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [file])
+          : problem === 'insecure'
+            ? tr("{0} is not a safe Codex hook key (it must be a regular file, not a link, owned by you, and its mode couldn't be fixed); fix or delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.", [file])
+            : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [file]),
+    ],
+  });
+  let exists = true;
+  try {
+    lstatSync(file);
+  } catch {
+    exists = false;
+  }
+  const notes: string[] = [];
+  if (!exists) {
+    // A new key is born 0600, whatever the group read will be.
+    const created = readHookKey(o.dir, { create: true, mode: 0o600 });
+    if (!created.key) return refused(created.problem, created.createError);
+    if (created.leftover) notes.push(tr("the Codex hook key is ready, but its temporary file {0} couldn't be removed; you can delete it.", [created.leftover]));
+  }
+  // The group the file really has (an existing key keeps its mode until the decision; readHookKey checks the rest).
+  let gid: number | undefined;
+  try {
+    gid = lstatSync(file).gid;
+  } catch {
+    return refused('unreadable');
+  }
+  const plan = hookKeyAccess({ ...o, gid });
+  const r = readHookKey(o.dir, { mode: plan.mode });
+  if (!r.key) return refused(r.problem);
+  const real = realFile(file);
+  if (!real) return refused('unreadable');
+  return { file: real, gid: plan.groupAdd, warnings: [...notes, ...(plan.warning ? [plan.warning] : [])] };
+}
+
+/** Prepares the hook key in ~/.habblaud with this computer's facts, saying the warnings (prepareHookKey). */
+function ensureHookKey(dockerDesktop: boolean): { file?: string; gid?: number } {
+  const r = prepareHookKey({
+    dir: STATE_DIR,
+    platform: process.platform,
+    uid: process.getuid?.(),
+    dockerDesktop,
+    groupDb: readText('/etc/group'),
+    passwdDb: readText('/etc/passwd'),
+    nsswitch: readNsswitch(),
+    lookup: getentLookup,
+  });
+  for (const w of r.warnings) warn(w);
+  return { file: r.file, gid: r.gid };
+}
+
 function tildify(p: string): string {
   return p === HOME || p.startsWith(`${HOME}/`) ? `~${p.slice(HOME.length)}` : p;
 }
@@ -704,17 +1030,19 @@ function tildify(p: string): string {
 // Docker
 // ---------------------------------------------------------------------------------------------
 
-function checkDocker(): void {
-  const info = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
+/** Checks Docker and Compose; returns whether it is Docker Desktop (on Linux it can also be Docker Engine alone). */
+function checkDocker(): { desktop: boolean } {
+  const info = spawnSync('docker', ['info', '--format', '{{.OperatingSystem}}'], { encoding: 'utf8' });
   if (info.error) fail(tr('the "docker" command wasn\'t found. Install Docker Desktop: https://www.docker.com/products/docker-desktop/'));
   if (info.status !== 0) fail(tr("Docker isn't responding. Open Docker Desktop, wait for it to finish starting and try again."));
   const compose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' });
   if (compose.status !== 0) fail(tr('Docker Compose v2 ("docker compose") isn\'t available. Update Docker Desktop.'));
+  return { desktop: isDockerDesktop(info.stdout ?? '') };
 }
 
 function compose(args: string[], port: number): void {
   // Explicit HABBLAUD_PORT: it wins over a possible .env in the project folder.
-  const res = spawnSync('docker', ['compose', ...args], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, HABBLAUD_PORT: String(port) } });
+  const res = spawnSync('docker', ['compose', ...args], { cwd: ROOT, stdio: 'inherit', env: composeEnv(process.env, port) });
   if (res.error) fail(tr('couldn\'t run "docker compose {0}": {1}', [args.join(' '), res.error.message]));
   if (res.status !== 0) fail(tr('"docker compose {0}" failed (code {1}).', [args.join(' '), res.status ?? res.signal]));
 }
@@ -843,7 +1171,7 @@ function down(port: number): void {
 }
 
 async function up(opts: Options, port: number): Promise<void> {
-  checkDocker();
+  const docker = checkDocker();
   warnLegacyEnv();
   const baseUrl = `http://127.0.0.1:${port}`;
   const publicUrl = `http://localhost:${port}`;
@@ -877,7 +1205,18 @@ async function up(opts: Options, port: number): Promise<void> {
   // Codex folder (CODEX_HOME) listed or found as if it were Claude Code's: it is not mounted as a Claude account.
   // It goes in (only the conversations and the locks) as a Codex account, just below.
   const claudeRefused = codexDirsRefused(process.env, HOME);
-  const codexDirs = codexDisabled(process.env) ? [] : discoverCodexDirs(process.env, HOME);
+  // HABBLAUD_CODEX as Compose resolves it for this launch. Unresolved: Codex stays out this time (its folders and the
+  // hook key, which is neither created, changed nor mounted), rather than guessing.
+  const codexSwitch = resolveCodexSwitch({ env: process.env, port, root: ROOT, override: OVERRIDE_FILE, exists: existsSync });
+  if ('unresolved' in codexSwitch) {
+    warn(
+      tr(
+        "couldn't tell whether Codex is on for the container: docker compose config failed ({0}). Codex is left out this time (no Codex folders and no hook key, which Codex in Docker needs). Check that docker compose config works in this folder, then run npm run docker:up again.",
+        [codexSwitch.unresolved],
+      ),
+    );
+  }
+  const codexDirs = 'unresolved' in codexSwitch || codexSwitch.disabled ? [] : discoverCodexDirs(process.env, HOME);
   for (const dir of claudeRefused) if (!codexDirs.includes(dir)) warn(tr('{0} is a Codex folder, not a Claude Code one; account skipped.', [tildify(dir)]));
   const codexAccounts = detectCodexAccounts(codexDirs, {
     home: HOME,
@@ -928,11 +1267,15 @@ async function up(opts: Options, port: number): Promise<void> {
   migrateStateDir();
   const usageDir = ensureUsageDir();
   if (usageDir) say(tr('Live usage (mod or statusline tap): mounts {0} at {1}, read-only.', [tildify(USAGE_DIR), CONTAINER_USAGE_DIR]));
+  // Only with a Codex account mounted (HABBLAUD_CODEX=0 mounts nothing from Codex).
+  const hookKey = codexMounts.length ? ensureHookKey(docker.desktop) : {};
+  if (hookKey.file) say(tr('Codex hook key: mounts {0} at {1}, read-only.', [tildify(join(STATE_DIR, HOOK_KEY_FILE)), CONTAINER_HOOK_KEY]));
+  if (hookKey.gid !== undefined) say(tr("Codex hook key with mode 0640: the container's user (uid {0}) is another one and reads it through the group {1}.", [CONTAINER_UID, hookKey.gid]));
   const remoteTlsDir = prepareRemoteTls();
   const remotePorts = remoteTlsDir || remoteInsecure() ? remotePortsToPublish() : [];
   const tmp = `${OVERRIDE_FILE}.tmp`;
   for (const w of copilotCreditWarnings(process.env)) warn(w);
-  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env), agyMounts), { mode: 0o600 });
+  writeFileSync(tmp, renderOverride(mounts, new Date(), usageDir, hostTimeZone(), codexMounts, remoteTlsDir, remotePorts, copilotMounts, copilotCreditLimit(process.env), agyMounts, hookKey.file, hookKey.gid), { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, OVERRIDE_FILE);
   say(tr('docker-compose.override.yml generated.'));
