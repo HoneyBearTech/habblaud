@@ -1,5 +1,17 @@
 # Decisions log
 
+## 2026-12-07: Secrets hidden before text is shortened ([PR #28](https://github.com/HoneyBearTech/habblaud/pull/28))
+
+**One helper.** From the original project: `maskedCut` hides secrets in at most 16 KiB (cut at the last blank) and only then shortens. Beyond upstream: when there is no blank before the ceiling the whole run shows as `***` (it may be a cut-off secret); the fork's third and fourth agent readers, sub-agent roles, branch names, office session names and permission rules use it too.
+
+**Patterns changed.** Masking 16 KiB instead of a few hundred characters exposed slow (quadratic) patterns, so six were rewritten. They now skip a value already shown as `***` (so masking twice keeps a closing quote or bracket) and an unquoted value doesn't come from the next line (a comment ending in `token:` no longer hides the next command); a quoted value may still be on the next line (JSON or YAML style). Checked against main's patterns on about 1,000 inputs, and on 720 quoted-value cases after the last fix: nothing main hid is shown, apart from the rejected case below.
+
+**Extra round (owner's choice).** The line-aware change first stopped hiding a quoted value on the line after its name; the owner chose to fix that before anything was published.
+
+**Reverted.** Cutting the hook scripts' long arguments at a blank broke matching approval cards to the terminal and could drop a whole argument, so the hooks are unchanged from main.
+
+**Rejected.** A password that literally starts with `***` followed only by closing brackets (too unlikely; needed so masking twice keeps closing marks). Naming the agent tools in the changelog and plan (allowed for this product).
+
 ## 2026-12-07: Remote login brake per address ([PR #27](https://github.com/HoneyBearTech/habblaud/pull/27))
 
 **Per-address brake.** From the original project's `4dac45a`, with its numbers: wrong passwords counted per sending address (IPv6 per /64, written one way so spellings match), an overall ceiling of 60 per 5 minutes, 4 checks at once and one per address, 1024 remembered addresses. Before, one shared brake let anyone keep the owner locked out. Accepted trade-off: guesses from about 60 addresses can still pause everyone's sign-in for up to 5 minutes. Added beyond upstream: a correct password only takes its try off the overall count if it was counted in the current window.
