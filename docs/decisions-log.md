@@ -1,5 +1,13 @@
 # Decisions log
 
+## 2026-12-07: Remote login brake per address ([PR #27](https://github.com/HoneyBearTech/habblaud/pull/27))
+
+**Per-address brake.** From the original project's `4dac45a`, with its numbers: wrong passwords counted per sending address (IPv6 per /64, written one way so spellings match), an overall ceiling of 60 per 5 minutes, 4 checks at once and one per address, 1024 remembered addresses. Before, one shared brake let anyone keep the owner locked out. Accepted trade-off: guesses from about 60 addresses can still pause everyone's sign-in for up to 5 minutes. Added beyond upstream: a correct password only takes its try off the overall count if it was counted in the current window.
+
+**Trusted proxy.** `HABBLAUD_REMOTE_TRUST_PROXY` lets a reverse proxy pass the visitor's address and HTTPS. Beyond upstream: ignored in Docker (every visitor arrives from Docker's gateway, so trusting it trusts everyone); a proxy can add `Secure` to the cookie but never remove it; zones are accepted only on IPv6 and only as an interface name; zoned and link-local addresses (fe80::/10, 169.254.x.x) can't be trusted proxies, since the same link-local address can repeat on different networks. The READMEs say what the proxy must do with the headers.
+
+**Review findings.** Fixed: the Docker setting test and Docker handling, one check per address, reading the sender before the body, `Secure` never dropped, warnings while remote access is on (plan review); zone and link-local handling over two rounds, proxy header duties in the docs (audit); a Portuguese wording slip (QA). Rejected: pruning idle addresses during normal use (memory is capped at 1024 small entries, and a full list drops the oldest idle ones first). Noted, not changed: other IPv4-inside-IPv6 forms (`::1.2.3.4`, `64:ff9b::/96`) count as separate addresses, which only gives an attacker a few more, still under the overall ceiling.
+
 ## 2026-12-07: Cache fixes ([PR #26](https://github.com/HoneyBearTech/habblaud/pull/26))
 
 **Delivery cache.** From the original project's `8a8ed0d`: storing a file that's already cached first removes the old copy and its size, so the total always equals what's stored. In this fork a cache hit never added to the total (upstream's other trigger), so only overlapping reads through the computer's helper could double-count. A replacement too large to cache leaves the old copy and total as they were. An optional limit and a read-only total were added so tests don't need 80 MB.
