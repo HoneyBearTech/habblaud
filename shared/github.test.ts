@@ -34,6 +34,15 @@ describe('texts', () => {
     expect(bannerOf({ kind: 'release', tag: 'v2.0.0' })).toBe('Release v2.0.0 is live!');
     expect(bannerOf({ kind: 'push', branch: 'main' })).toBeUndefined();
   });
+
+  it('masks before cutting, even with plenty of blanks before the secret', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const ev = describeGitHubEvent({ kind: 'pr_opened', number: 1, url: `${' '.repeat(1190)}${tok}` }, 'Danilo', 'habblaud');
+    expect(ev.activity.detail).toBe('gh*_***');
+    const ci = describeGitHubEvent({ kind: 'ci_failed', branch: `${' '.repeat(100)}${tok}` }, 'Danilo', 'habblaud');
+    expect(JSON.stringify(ci)).not.toContain('ghp_A');
+    expect(bannerOf({ kind: 'release', tag: `${' '.repeat(110)}${tok}` })).toBe('Release gh*_*** is live!');
+  });
 });
 
 describe('room effects', () => {

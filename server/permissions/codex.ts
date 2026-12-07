@@ -7,8 +7,8 @@
 // - write_stdin: {session_id, chars, ...}. Here `session_id` is the id of a PROCESS (the terminal the agent
 //   types in), not the session's; `chars` may be a password typed at a prompt: the title only says the length and
 //   the text (masked) stays in the detail, which only goes out through GET /api/permissions/:id.
-// Everything masked (maskSecrets) and cut as in the terminal.
-import { basename, describeTool, maskSecrets, truncate } from '../../shared/activity';
+// Everything masked (maskedCut, before any cut) and cut as in the terminal.
+import { basename, describeTool, maskedCut, truncate } from '../../shared/activity';
 import type { TerminalInputKind } from '../../shared/types';
 import { TITLE_ARG_MAX, toolView } from '../sources/terminal';
 import { tr } from '../../shared/i18n';
@@ -36,7 +36,7 @@ function str(v: unknown): string | undefined {
 
 /** One line, masked and cut. */
 function line(s: string, max: number): string {
-  return truncate(maskSecrets(s.slice(0, max * 8)), max);
+  return maskedCut(s, max);
 }
 
 /** Text masked and cut the way the terminal shows the arguments (the same treatment as the Bash command). */
@@ -57,9 +57,12 @@ export function patchFiles(patch: string | undefined): Array<{ op: 'Add' | 'Upda
   return [...patch.slice(0, 200_000).matchAll(PATCH_FILE)].map((m) => ({ op: m[1] as 'Add' | 'Update' | 'Delete', path: m[2].trim() }));
 }
 
-/** Text of write_stdin with the control characters visible ("y\n", "\u0003"). */
+/**
+ * Text of write_stdin with the control characters visible ("y\n", "\u0003"). Masked before they are made visible
+ * (an escaped quote or line break no longer matches the patterns) and before the cut.
+ */
 function escaped(chars: string): string {
-  return JSON.stringify(chars.slice(0, 2_000)).slice(1, -1);
+  return JSON.stringify(maskedCut(chars).slice(0, 2_000)).slice(1, -1);
 }
 
 /** Title, summary and arguments of a Codex request. */

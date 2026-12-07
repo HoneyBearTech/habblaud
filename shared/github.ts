@@ -1,7 +1,7 @@
 // GitHub in the office: PR opened or merged, push, CI and release become notices and effects in the project's
 // room (party or alarm). Pure code, used by the server (events detected in the transcripts, see
 // server/sources/github.ts) and by the demo simulator.
-import { maskSecrets, truncate, type MarkedDescription } from './activity';
+import { maskedCut, type MarkedDescription } from './activity';
 import type { NoticeLevel, RoomEffect } from './types';
 import { tr } from './i18n';
 
@@ -34,7 +34,7 @@ const MAX_TEXT = 46;
 const MAX_BANNER = 30;
 
 function clean(s: string, max: number): string {
-  return truncate(maskSecrets(s.slice(0, max * 4)), max);
+  return maskedCut(s, max);
 }
 
 /** Where the CI ran, for the texts: branch, PR or workflow. */

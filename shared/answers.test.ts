@@ -58,4 +58,9 @@ describe('answerSummary', () => {
     expect(secret).toMatch(/^Database: “token .+”$/);
     expect(secret).not.toContain('abcdefghijklmnop');
   });
+
+  it('masks the free text before cutting it, even with plenty of blanks before the secret', () => {
+    const padded = answerSummary(QS, [{ question: 0, other: `${' '.repeat(1990)}ghp_${'A'.repeat(36)}` }]);
+    expect(padded).toBe('Database: “gh*_***”');
+  });
 });
