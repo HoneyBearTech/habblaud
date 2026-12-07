@@ -39,7 +39,7 @@
 // to 127.0.0.1.
 // HABBLAUD_HOOK_DEBUG=1 writes what happens to stderr.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,13 +106,35 @@ export function readConfig(env = process.env) {
   };
 }
 
-/** The hook's local key (~/.habblaud/codex-hook.key), only with exactly 32 bytes; undefined = missing or unreadable. */
+/**
+ * The hook's local key (~/.habblaud/codex-hook.key); undefined = missing, unreadable or not trusted. Only a regular
+ * file (opened without following a link and without waiting on a FIFO) of exactly 32 bytes; outside Windows, also
+ * owned by this user and readable by no one else (0600, or 0640 when docker:up lets the key's private group read it).
+ * At most 33 bytes are read: a huge file is never read whole.
+ */
 export function readKey(env = process.env) {
+  let fd;
   try {
-    const key = readFileSync(join(env.HOME || homedir(), '.habblaud', KEY_FILE));
-    return key.length === KEY_BYTES ? key : undefined;
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    fd = openSync(join(env.HOME || homedir(), '.habblaud', KEY_FILE), flags);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size !== KEY_BYTES) return undefined;
+    const uid = process.getuid?.();
+    if (uid !== undefined && (st.uid !== uid || (st.mode & 0o037) !== 0)) return undefined;
+    const buf = Buffer.alloc(KEY_BYTES + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buf.length; n += r) r = readSync(fd, buf, n, buf.length - n, n);
+    return n === KEY_BYTES ? Buffer.from(buf.subarray(0, KEY_BYTES)) : undefined;
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Nothing to do.
+      }
+    }
   }
 }
 

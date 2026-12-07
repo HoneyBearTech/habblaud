@@ -8,12 +8,13 @@
 // synthetic stdin and keys.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createProofChecker, keyProof, NONCE_HEADER, PROOF_HEADER } from '../codex/key';
 import { setQuiet } from '../log';
 import { tempDir } from './fixtures';
@@ -29,6 +30,14 @@ const OTHER_KEY = Buffer.alloc(32, 8);
 const GATEWAY = '198.51.100.1';
 /** Header of the test server that swaps the address of whoever connects (server/test/permission-server.ts). */
 const REMOTE = 'x-test-remote';
+const hasMkfifo = (() => {
+  try {
+    execFileSync('sh', ['-c', 'command -v mkfifo'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 const ALLOW = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } };
 
 /** Functions exported by the hook (plain JavaScript, no types). */
@@ -92,9 +101,13 @@ function writeConfig(cfg: Record<string, unknown>): void {
 }
 
 /** ~/.habblaud/codex-hook.key in the fake HOME (the real server creates it; here, synthetic). */
-function writeKey(key: Buffer): void {
+function writeKey(key: Buffer, mode = 0o600): string {
   mkdirSync(join(home, '.habblaud'), { recursive: true });
-  writeFileSync(join(home, '.habblaud', 'codex-hook.key'), key);
+  const file = join(home, '.habblaud', 'codex-hook.key');
+  rmSync(file, { force: true, recursive: true });
+  writeFileSync(file, key, { mode });
+  chmodSync(file, mode);
+  return file;
 }
 
 /** Test server with the Codex agent, the fake source and the same key as the fake HOME. */
@@ -435,6 +448,30 @@ describe("Codex hook.mjs: the server's proof (the hook's local key)", () => {
     expect(fake.hits).toEqual(cases.map(() => ({ route: 'event', nonce: undefined, proof: undefined })));
   });
 
+  it.skipIf(process.platform === 'win32')('a symlink, a too-open mode or a key owned by someone else: the hook trusts no key, sends no proof and decides nothing', async () => {
+    fake = await fakeHabblaud('right');
+    const real = join(tmp.dir, 'elsewhere.key');
+    writeFileSync(real, KEY, { mode: 0o600 });
+    chmodSync(real, 0o600);
+    const keyFile = join(home, '.habblaud', 'codex-hook.key');
+    const cases: Array<[string, () => void]> = [
+      ['symlink', () => (rmSync(keyFile), symlinkSync(real, keyFile))],
+      ['0644', () => writeKey(KEY, 0o644)],
+      ['0606', () => writeKey(KEY, 0o606)],
+      ['0660', () => writeKey(KEY, 0o660)],
+      ['someone else', () => (writeKey(KEY), vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1))],
+    ];
+    try {
+      for (const [name, setup] of cases) {
+        setup();
+        expect(await hook.run(env(fake.port), JSON.stringify(permission())), name).toBeUndefined();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fake.hits).toEqual(cases.map(() => ({ route: 'event', nonce: undefined, proof: undefined })));
+  });
+
   it("the real server without the hook's key (key changed or unreadable there): the event comes back without proof and nothing is registered or decided", async () => {
     srv = await servePermissions({ codex: true, codexLive: live });
     expect(await hook.run(env(srv.port), JSON.stringify(permission()))).toBeUndefined();
@@ -514,6 +551,48 @@ describe('Codex hook.mjs (functions)', () => {
     expect(hook.readConfig({ HOME: home })).toEqual({ port: 4747, waitMs: 120_000 });
     writeFileSync(join(home, '.habblaud', 'codex-hook.json'), '{ broken');
     expect(hook.readConfig({ HOME: home })).toEqual({ port: 4747, waitMs: 25_000 });
+  });
+
+  it.skipIf(process.platform === 'win32')("readKey: only a regular file of ours, 0600 or 0640; never a link, a too-open mode or someone else's", () => {
+    expect(hook.readKey({ HOME: home })).toEqual(KEY);
+    writeKey(KEY, 0o640);
+    expect(hook.readKey({ HOME: home })).toEqual(KEY);
+    writeKey(KEY, 0o400);
+    expect(hook.readKey({ HOME: home })).toEqual(KEY);
+    for (const mode of [0o644, 0o604, 0o660, 0o650, 0o666]) {
+      writeKey(KEY, mode);
+      expect(hook.readKey({ HOME: home }), mode.toString(8)).toBeUndefined();
+    }
+    const file = writeKey(KEY);
+    const real = join(tmp.dir, 'elsewhere.key');
+    writeFileSync(real, KEY, { mode: 0o600 });
+    rmSync(file);
+    symlinkSync(real, file);
+    expect(hook.readKey({ HOME: home })).toBeUndefined();
+    writeKey(KEY);
+    vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1);
+    try {
+      expect(hook.readKey({ HOME: home })).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32' || !hasMkfifo)('readKey: a FIFO in place of the key is refused at once (never waits for a writer)', () => {
+    const file = join(home, '.habblaud', 'codex-hook.key');
+    rmSync(file);
+    execFileSync('mkfifo', ['-m', '600', file]);
+    const t0 = Date.now();
+    expect(hook.readKey({ HOME: home })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+
+  it('readKey: a huge file is refused by its size, without being read', () => {
+    const file = writeKey(Buffer.alloc(32, 9));
+    writeFileSync(file, Buffer.alloc(16 * 1024 * 1024, 1));
+    const t0 = Date.now();
+    expect(hook.readKey({ HOME: home })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 
   it('readKey/keyProof/provesServer: only a 32-byte key; the same proof as the server; only the server proof for this nonce', () => {
