@@ -125,7 +125,7 @@ describe('RemoteSessions', () => {
       tmp.cleanup();
     });
 
-    it.each(['{ broken', '[]', '5', 'null', '"text"', '{"notBefore":"soon"}'])('%s: earlier sessions stop working, new ones work', (content) => {
+    it.each(['{ broken', '[]', '5', 'null', '"text"', '{"notBefore":"soon"}', '{"notBefore":-1}', '{"notBefore":1.5}'])('%s: earlier sessions stop working, new ones work', (content) => {
       const warn = vi.spyOn(log, 'warn');
       const earlier = open().issue().token;
       writeFileSync(file, content);
@@ -140,6 +140,8 @@ describe('RemoteSessions', () => {
 
     it.each([
       ['a string expiry', { ['a'.repeat(43)]: 'tomorrow' }],
+      ['a negative expiry', { ['a'.repeat(43)]: -1 }],
+      ['a fractional expiry', { ['a'.repeat(43)]: start + 0.5 }],
       ['a key that is not a signature', { short: start + SESSION_MS }],
     ])('an entry with %s counts as damaged', (_, content) => {
       const warn = vi.spyOn(log, 'warn');

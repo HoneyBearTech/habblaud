@@ -130,6 +130,11 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(h(a), h(b));
 }
 
+/** A time as this server saves it: whole milliseconds. */
+function isTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export class RemoteSessions {
   private readonly key: Buffer;
   /** Signature -> expiry of the tokens ended by "Sign out" before expiring (the deleted cookie is not enough: a copy would work until it expires). */
@@ -194,13 +199,13 @@ export class RemoteSessions {
       const { notBefore, ...ended } = data as Record<string, unknown>;
       for (const [sig, exp] of Object.entries(ended)) {
         // A damaged entry would bring that signed-out session back.
-        if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || typeof exp !== 'number' || !Number.isFinite(exp)) throw new Error(tr('unexpected format'));
+        if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || !isTimestamp(exp)) throw new Error(tr('unexpected format'));
         if (exp > now) this.revoked.set(sig, exp);
       }
       // Checked after the sign-outs are loaded, so that a bad cut-off doesn't lose them.
       if (notBefore !== undefined) {
         // A cut-off later than now (damage, or the clock moved back) would lock everyone out.
-        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error(tr('unexpected format'));
+        if (!isTimestamp(notBefore) || notBefore > now) throw new Error(tr('unexpected format'));
         if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
       }
     } catch (err) {
