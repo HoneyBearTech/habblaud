@@ -16,11 +16,13 @@ import {
   isRemoteRequest,
   loadSecret,
   LoginThrottle,
+  normalizeIp,
   parseAllow,
   parseRemoteConfig,
   readCookie,
   RemoteSessions,
   SESSION_MS,
+  sourceKey,
   type RemoteFeature,
 } from './remote';
 import { Hub } from './sse';
@@ -262,37 +264,184 @@ describe('RemoteSessions', () => {
 });
 
 describe('LoginThrottle', () => {
-  it('allows 4 failures, then waits 1 s, 2 s... and resets on a correct one', () => {
+  const fail = (t: LoginThrottle, src: string) => {
+    expect(t.begin(src)).toBe(true);
+    t.end(src, false);
+  };
+
+  it('allows 4 failures from an address, then waits 1 s, 2 s... and resets on a correct one', () => {
     let now = 0;
     const t = new LoginThrottle(() => now);
-    for (let i = 0; i < 4; i++) t.fail();
-    expect(t.retryAfter()).toBe(0);
-    t.fail();
-    expect(t.retryAfter()).toBe(1);
+    for (let i = 0; i < 4; i++) fail(t, 'a');
+    expect(t.retryAfter('a')).toBe(0);
+    fail(t, 'a');
+    expect(t.retryAfter('a')).toBe(1);
+    expect(t.begin('a')).toBe(false);
     now += 1000;
-    t.fail();
-    expect(t.retryAfter()).toBe(2);
-    t.succeed();
-    expect(t.retryAfter()).toBe(0);
+    fail(t, 'a');
+    expect(t.retryAfter('a')).toBe(2);
+    now += 2000;
+    expect(t.begin('a')).toBe(true);
+    t.end('a', true);
+    expect(t.retryAfter('a')).toBe(0);
+    expect(t.size).toBe(0);
   });
 
-  it('one attempt at a time, counted as a failure before checking the password', () => {
+  it("one address's wrong passwords don't slow another, and one's correct password doesn't clear another's brake", () => {
+    const t = new LoginThrottle(() => 0);
+    for (let i = 0; i < 5; i++) fail(t, 'a');
+    expect(t.retryAfter('a')).toBeGreaterThan(0);
+    expect(t.retryAfter('b')).toBe(0);
+    expect(t.begin('b')).toBe(true);
+    t.end('b', true);
+    expect(t.retryAfter('a')).toBeGreaterThan(0);
+  });
+
+  it('one check at a time per address, counted as a failure before checking the password, without blocking others', () => {
     let now = 0;
     const t = new LoginThrottle(() => now);
     for (let i = 0; i < 4; i++) {
-      expect(t.begin()).toBe(true);
-      expect(t.begin()).toBe(false);
-      t.end(false);
+      expect(t.begin('a')).toBe(true);
+      expect(t.begin('a')).toBe(false);
+      expect(t.retryAfter('a')).toBe(1);
+      expect(t.begin('b')).toBe(true);
+      t.end('b', true);
+      t.end('a', false);
     }
     // 5th attempt: it already counts before the end, so the 6th waits even with the 5th still checking.
-    expect(t.begin()).toBe(true);
-    expect(t.retryAfter()).toBe(1);
-    t.end(false);
-    expect(t.begin()).toBe(false);
+    expect(t.begin('a')).toBe(true);
+    expect(t.retryAfter('a')).toBe(1);
+    t.end('a', false);
+    expect(t.begin('a')).toBe(false);
     now += 1000;
-    expect(t.begin()).toBe(true);
-    t.end(true);
-    expect(t.retryAfter()).toBe(0);
+    expect(t.begin('a')).toBe(true);
+    t.end('a', true);
+    expect(t.retryAfter('a')).toBe(0);
+  });
+
+  it('at most 4 checks at once: a 5th address waits 1 s until a place frees up', () => {
+    const t = new LoginThrottle(() => 0);
+    for (const s of ['a', 'b', 'c', 'd']) expect(t.begin(s)).toBe(true);
+    expect(t.begin('e')).toBe(false);
+    expect(t.retryAfter('e')).toBe(1);
+    t.end('a', false);
+    expect(t.retryAfter('e')).toBe(0);
+    expect(t.begin('e')).toBe(true);
+  });
+
+  it('overall ceiling: 60 wrong passwords from different addresses pause everyone until the 5 minutes end', () => {
+    let now = 0;
+    const t = new LoginThrottle(() => now);
+    for (let i = 0; i < 60; i++) {
+      now += 1000;
+      fail(t, `o${i}`);
+    }
+    expect(t.begin('fresh')).toBe(false);
+    // The window started at the first failure (t = 1 s) and ends 5 minutes later.
+    expect(t.retryAfter('fresh')).toBe(300 - 60 + 1);
+    now = 1000 + 300_000;
+    expect(t.retryAfter('fresh')).toBe(0);
+    expect(t.begin('fresh')).toBe(true);
+    t.end('fresh', false);
+  });
+
+  it('a correct password takes its try off the overall count', () => {
+    const t = new LoginThrottle(() => 0);
+    for (let i = 0; i < 59; i++) fail(t, `o${i}`);
+    expect(t.begin('owner')).toBe(true);
+    t.end('owner', true);
+    expect(t.begin('other')).toBe(true);
+    t.end('other', false);
+    expect(t.begin('next')).toBe(false);
+  });
+
+  it('a correct password that ends after the window turned over does not take a failure off the new window', () => {
+    let now = 0;
+    const t = new LoginThrottle(() => now);
+    expect(t.begin('owner')).toBe(true);
+    now += 300_000;
+    for (let i = 0; i < 60; i++) fail(t, `o${i}`);
+    t.end('owner', true);
+    expect(t.begin('next')).toBe(false);
+  });
+
+  it('forgets an address quiet for more than 30 minutes', () => {
+    let now = 0;
+    const t = new LoginThrottle(() => now);
+    for (let i = 0; i < 4; i++) fail(t, 'a');
+    expect(t.size).toBe(1);
+    now += 30 * 60_000;
+    expect(t.size).toBe(1);
+    now += 1;
+    expect(t.retryAfter('a')).toBe(0);
+    expect(t.size).toBe(0);
+    // Its count started over: 4 more failures don't slow it down.
+    for (let i = 0; i < 4; i++) fail(t, 'a');
+    expect(t.retryAfter('a')).toBe(0);
+  });
+
+  it('the list never passes its cap and keeps blocked addresses longest', () => {
+    let now = 0;
+    const t = new LoginThrottle(() => now, 3);
+    for (let i = 0; i < 5; i++) fail(t, 'blocked');
+    for (let i = 1; i <= 10; i++) {
+      now += 10;
+      fail(t, `x${i}`);
+      expect(t.size).toBeLessThanOrEqual(3);
+    }
+    expect(t.retryAfter('blocked')).toBeGreaterThan(0);
+  });
+
+  it('the default cap is 1024 addresses', () => {
+    let now = 0;
+    const u = new LoginThrottle(() => now);
+    for (let i = 0; i < 1100; i++) {
+      // Spread over time so the overall ceiling never kicks in.
+      now += 300_001;
+      fail(u, `s${i}`);
+    }
+    expect(u.size).toBe(1024);
+  });
+});
+
+describe('normalizeIp and sourceKey', () => {
+  const key = (raw: string) => sourceKey(normalizeIp(raw)!);
+
+  it('IPv6 addresses in one /64 share a brake, however they are written', () => {
+    const spellings = [
+      '2001:db8:0:0:1::5',
+      '2001:0db8::1:0:0:5',
+      '2001:DB8:0000:0000:0001:0000:0000:0005',
+      '2001:db8::',
+      '2001:db8:0:0:ffff:ffff:ffff:ffff',
+      '2001:db8::ffff:1.2.3.4',
+      '2001:db8::1%eth0',
+    ];
+    for (const s of spellings) expect(key(s), s).toBe('2001:db8::/64');
+    expect(key('2001:db8:0:1::5')).toBe('2001:db8:0:1::/64');
+    expect(key('2001:db8:1::5')).not.toBe(key('2001:db8::5'));
+  });
+
+  it('writes one address one way', () => {
+    expect(normalizeIp('2001:0DB8:0000:0000:0001:0000:0000:0005')).toBe('2001:db8::1:0:0:5');
+    expect(normalizeIp('2001:db8:0:0:1::5')).toBe('2001:db8::1:0:0:5');
+    expect(normalizeIp('0:0:0:0:0:0:0:1')).toBe('::1');
+    expect(normalizeIp('2001:db8:1:0:0:1:0:0')).toBe('2001:db8:1::1:0:0');
+    expect(normalizeIp('2001:db8:0:1:1:1:1:1')).toBe('2001:db8:0:1:1:1:1:1');
+    expect(normalizeIp('fe80::1%eth0')).toBe('fe80::1');
+    expect(normalizeIp(' 203.0.113.5 ')).toBe('203.0.113.5');
+    expect(normalizeIp('not an address')).toBeUndefined();
+    expect(normalizeIp('')).toBeUndefined();
+    expect(normalizeIp(undefined)).toBeUndefined();
+  });
+
+  it('::ffff:1.2.3.4 (an IPv4 client of a server listening for both kinds) counts as 1.2.3.4', () => {
+    expect(normalizeIp('::ffff:1.2.3.4')).toBe('1.2.3.4');
+    expect(normalizeIp('::FFFF:0102:0304')).toBe('1.2.3.4');
+    expect(normalizeIp('0:0:0:0:0:ffff:203.0.113.5')).toBe('203.0.113.5');
+    expect(key('::ffff:1.2.3.4')).toBe(key('1.2.3.4'));
+    expect(key('1.2.3.4')).toBe('1.2.3.4');
+    expect(key('1.2.3.4')).not.toBe(key('1.2.3.5'));
   });
 });
 

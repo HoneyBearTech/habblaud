@@ -246,46 +246,177 @@ export function readCookie(header: string | undefined, name: string): string | u
   return undefined;
 }
 
+/** The 8 groups of an IPv6 address that net.isIPv6 accepts (with or without "::" and a dotted IPv4 tail). */
+function ipv6Groups(ip: string): number[] {
+  const halves = ip.split('::');
+  const part = (text: string): number[] => {
+    if (!text) return [];
+    const out: number[] = [];
+    for (const g of text.split(':')) {
+      if (g.includes('.')) {
+        const [a, b, c, d] = g.split('.').map(Number);
+        out.push((a << 8) | b, (c << 8) | d);
+      } else out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = part(halves[0]);
+  const tail = part(halves[1] ?? '');
+  return halves.length === 2 ? [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail] : head;
+}
+
+/** The groups written one way (RFC 5952): lower-case hex without leading zeros, the longest run of 2+ zero groups as "::". */
+function formatIpv6(groups: readonly number[]): string {
+  let best = -1;
+  let bestLen = 1;
+  for (let i = 0; i < 8; ) {
+    let j = i;
+    while (j < 8 && groups[j] === 0) j++;
+    if (j - i > bestLen) {
+      best = i;
+      bestLen = j - i;
+    }
+    i = j === i ? i + 1 : j;
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (best < 0) return hex.join(':');
+  return `${hex.slice(0, best).join(':')}::${hex.slice(best + bestLen).join(':')}`;
+}
+
 /**
- * Brake against trial and error: after 5 failures in a row, each new attempt waits 2^(n-5) s (up to 5 min).
- * Global, not per IP: in Docker every client on the network arrives with the gateway's address. One password check
- * at a time (begin/end), counted as a failure from the start: parallel attempts do not get past the brake while
- * scrypt runs.
+ * An address in one normal form, or undefined if it isn't an IP address: no zone ("%eth0"), IPv4 written inside IPv6
+ * (::ffff:1.2.3.4, how a server listening for both kinds sees an IPv4 client) as plain IPv4, and IPv6 written one way,
+ * so that different spellings of one address compare equal.
+ */
+export function normalizeIp(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let a = raw.trim();
+  const zone = a.indexOf('%');
+  if (zone >= 0) a = a.slice(0, zone);
+  if (net.isIPv4(a)) return a;
+  if (!net.isIPv6(a)) return undefined;
+  const g = ipv6Groups(a);
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
+  return formatIpv6(g);
+}
+
+/** The brake's key for a normalized address: a whole IPv4 address; for IPv6 only the /64 (one home or server gets 2^64 addresses). */
+export function sourceKey(ip: string): string {
+  if (!net.isIPv6(ip)) return ip;
+  return `${formatIpv6([...ipv6Groups(ip).slice(0, 4), 0, 0, 0, 0])}/64`;
+}
+
+const FREE_FAILURES = 5;
+const MAX_WAIT_S = 300;
+/** An address with no new attempt for this long is forgotten. */
+const SOURCE_STALE_MS = 30 * 60_000;
+const MAX_SOURCES = 1024;
+/** Overall ceiling: wrong passwords from all addresses together, per fixed window. */
+const GLOBAL_WINDOW_MS = 5 * 60_000;
+const GLOBAL_MAX_FAILURES = 60;
+/** Password checks (scrypt, memory-hungry on purpose) running at once, in total. */
+const MAX_PARALLEL = 4;
+
+interface SourceState {
+  failures: number;
+  blockedUntil: number;
+  lastAt: number;
+  busy: boolean;
+  /** End of the overall window the running attempt was counted in (a correct password only gives it back there). */
+  countedIn: number;
+}
+
+/**
+ * Brake against trial and error, per sending address (see clientSource): after 5 failures in a row from one address,
+ * each new attempt from it waits 2^(n-5) s (up to 5 min). One address's failures never slow down another address's
+ * correct password. On top of that, an overall ceiling (60 wrong passwords per 5 minutes, all addresses together)
+ * holds back guessing spread over many addresses, and at most 4 password checks run at once. One check at a time per
+ * address (begin/end), counted as a failure from the start: parallel attempts do not get past the brake while scrypt
+ * runs. The list of addresses is capped (MAX_SOURCES) and forgets quiet ones. In Docker (every client arrives from the
+ * gateway's address) and behind a proxy that isn't trusted, all clients still share one brake.
  */
 export class LoginThrottle {
-  private failures = 0;
-  private blockedUntil = 0;
-  private busy = false;
+  /** Insertion order = least to most recently used. */
+  private readonly sources = new Map<string, SourceState>();
+  private active = 0;
+  private windowEnd = 0;
+  private windowCount = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly maxSources: number = MAX_SOURCES,
+  ) {}
 
-  /** Seconds until you can try again (0 = you can; 1 while another attempt is in progress). */
-  retryAfter(): number {
-    return Math.max(this.busy ? 1 : 0, Math.ceil((this.blockedUntil - this.now()) / 1000));
+  /** How many addresses are remembered (at most maxSources). */
+  get size(): number {
+    return this.sources.size;
   }
 
-  /** Starts an attempt (already counted as a failure); false if the brake or another attempt does not allow it. */
-  begin(): boolean {
-    if (this.retryAfter() > 0) return false;
-    this.busy = true;
-    this.fail();
+  /** Seconds until `source` can try again (0 = it can; 1 while its own check runs or all 4 places are taken). */
+  retryAfter(source: string): number {
+    const t = this.now();
+    const s = this.live(source, t);
+    const globalWait = this.windowCount >= GLOBAL_MAX_FAILURES && t < this.windowEnd ? this.windowEnd - t : 0;
+    const wait = Math.max(s ? s.blockedUntil - t : 0, globalWait);
+    return Math.max(s?.busy || this.active >= MAX_PARALLEL ? 1 : 0, Math.ceil(wait / 1000));
+  }
+
+  /** Starts an attempt from `source` (already counted as a failure); false if its brake, the ceiling or the places don't allow it. */
+  begin(source: string): boolean {
+    if (this.retryAfter(source) > 0) return false;
+    const t = this.now();
+    const s = this.live(source, t) ?? this.add(t);
+    this.sources.delete(source); // inserted again: now the most recent
+    this.sources.set(source, s);
+    s.busy = true;
+    s.lastAt = t;
+    s.failures++;
+    if (s.failures >= FREE_FAILURES) s.blockedUntil = t + Math.min(MAX_WAIT_S, 2 ** (s.failures - FREE_FAILURES)) * 1000;
+    this.active++;
+    if (t >= this.windowEnd) {
+      this.windowEnd = t + GLOBAL_WINDOW_MS;
+      this.windowCount = 0;
+    }
+    this.windowCount++;
+    s.countedIn = this.windowEnd;
     return true;
   }
 
-  /** End of the attempt started in begin(): a hit resets the brake; a miss keeps the failure already counted. */
-  end(ok: boolean): void {
-    this.busy = false;
-    if (ok) this.succeed();
+  /** End of the attempt started in begin(): a correct password clears the address and gives its failure back to the ceiling; a wrong one keeps it. */
+  end(source: string, ok: boolean): void {
+    this.active = Math.max(0, this.active - 1);
+    const s = this.sources.get(source);
+    if (s) s.busy = false;
+    if (!ok) return;
+    this.sources.delete(source);
+    if (s?.countedIn === this.windowEnd) this.windowCount = Math.max(0, this.windowCount - 1);
   }
 
-  fail(): void {
-    this.failures++;
-    if (this.failures >= 5) this.blockedUntil = this.now() + Math.min(300, 2 ** (this.failures - 5)) * 1000;
+  /** The address's state, or undefined (and forgotten) if it has been quiet for more than SOURCE_STALE_MS. */
+  private live(source: string, t: number): SourceState | undefined {
+    const s = this.sources.get(source);
+    if (s && !s.busy && t - s.lastAt > SOURCE_STALE_MS) {
+      this.sources.delete(source);
+      return undefined;
+    }
+    return s;
   }
 
-  succeed(): void {
-    this.failures = 0;
-    this.blockedUntil = 0;
+  /** A new state; with the list full, first drops the oldest address that is neither checking nor blocked (a block is what's worth keeping). */
+  private add(t: number): SourceState {
+    if (this.sources.size >= this.maxSources) {
+      let victim: string | undefined;
+      for (const [k, v] of this.sources) {
+        if (v.busy) continue;
+        victim ??= k;
+        if (v.blockedUntil <= t) {
+          victim = k;
+          break;
+        }
+      }
+      this.sources.delete(victim ?? this.sources.keys().next().value!);
+    }
+    return { failures: 0, blockedUntil: 0, lastAt: t, busy: false, countedIn: 0 };
   }
 }
 
@@ -448,22 +579,25 @@ export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, r
         sendJson(res, 405, { error: tr('method not allowed') }, { Allow: 'POST' });
         return true;
       }
+      // Read on arrival, before the body: the brake belongs to this sender.
+      const ip = normalizeIp(req.socket.remoteAddress);
+      const source = ip ? sourceKey(ip) : 'unknown';
       const tooMany = () => {
-        const wait = Math.max(1, throttle.retryAfter());
+        const wait = Math.max(1, throttle.retryAfter(source));
         sendJson(res, 429, { error: tr('Too many attempts. Try again in {0} s.', [wait]) }, { 'Retry-After': String(wait) });
       };
-      if (throttle.retryAfter() > 0) {
+      if (throttle.retryAfter(source) > 0) {
         req.resume();
         tooMany();
         return true;
       }
-      // The attempt only starts (and takes the brake) with the whole body in hand: a body that never ends does not lock
+      // The attempt only starts (and takes a place) with the whole body in hand: a body that never ends does not lock
       // anyone else's login.
       let begun = false;
       let ok = false;
       readBody(req)
         .then(async (raw) => {
-          if (!throttle.begin()) return tooMany();
+          if (!throttle.begin(source)) return tooMany();
           begun = true;
           let body: { user?: unknown; password?: unknown } = {};
           try {
@@ -485,7 +619,7 @@ export function createRemoteGate(deps: RemoteGateDeps): (req: IncomingMessage, r
           if (!res.headersSent) sendJson(res, 400, { error: tr('invalid request') });
         })
         .finally(() => {
-          if (begun) throttle.end(ok);
+          if (begun) throttle.end(source, ok);
         });
       return true;
     }
