@@ -4,8 +4,8 @@ Thank you for wanting to contribute to Habblaud! Bug reports, ideas and improvem
 
 ## Before you start
 
-- For bugs and ideas, search the [issues](https://github.com/HoneyBearTech/habblaud/issues) to see if the topic has already been filed.
-- For larger changes or ones that alter Habblaud's behavior, open an issue to discuss the proposal before implementing.
+- For bugs and ideas, open a pull request that describes the problem or the proposal (a draft is fine).
+- For larger changes or ones that alter Habblaud's behavior, discuss the proposal in a draft pull request before implementing.
 - Prefer small, focused changes. If the change alters what appears or happens in the office, describe that behavior in the pull request.
 
 ## Set up the environment
