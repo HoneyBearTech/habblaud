@@ -469,8 +469,11 @@ if (config.remote) {
     config: remote,
     sessions: new RemoteSessions(loadSecret(join(config.dataDir, 'remote-secret')), remote, Date.now, join(config.dataDir, 'remote-revoked.json')),
     secure: !!remote.tls,
+    trustProxy: remote.trustProxy,
     caFile: remote.tls?.caFile,
   });
+  // Right away (not only once the port listens): a mistyped proxy address leaves the brake shared again.
+  for (const bad of remote.trustProxyInvalid) log.warn(tr('   Remote access: HABBLAUD_REMOTE_TRUST_PROXY ignores "{0}" (not an exact IP address, or link-local or with a zone).', [bad]));
   remoteListener = startRemoteListener(
     remote,
     (req, res) => {
@@ -493,6 +496,9 @@ if (config.remote) {
     const where = config.inDocker ? tr('published via HABBLAUD_REMOTE_BIND') : remote.host;
     const scheme = remote.tls ? 'HTTPS' : tr('HTTP WITHOUT encryption (HABBLAUD_REMOTE_INSECURE_HTTP)');
     log.info(tr('   Remote access: on at port {0} ({1}), {2}, with login; allows: {3}.', [remote.port, where, scheme, allow]));
+    if (remote.trustProxy.size) {
+      log.info(tr('   Remote access: trusts {0} as a reverse proxy (X-Forwarded-For and X-Forwarded-Proto).', [[...remote.trustProxy].join(', ')]));
+    }
     if (remote.allow.has('spawn') && !spawn) log.warn(tr('   Remote access: "spawn" allowed, but New agent is off (turn it on with HABBLAUD_PTY=1).'));
   });
 } else if (config.remoteWarning) {

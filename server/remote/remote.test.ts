@@ -257,12 +257,20 @@ describe('docker-compose.yml', () => {
   it('passes on to the container every remote access variable that the server reads', () => {
     const compose = readFileSync(join(__dirname, '..', '..', 'docker-compose.yml'), 'utf8');
     const server = readFileSync(join(__dirname, '..', 'http', 'remote.ts'), 'utf8');
-    // In Docker, port, host and certificate folder are fixed (4748, 0.0.0.0, /remote-tls): the rest must come from .env.
-    const fixedInDocker = new Set(['HABBLAUD_REMOTE_PORT', 'HABBLAUD_REMOTE_HOST', 'HABBLAUD_REMOTE_TLS_DIR', 'HABBLAUD_REMOTE_PASSWORD']);
+    // In Docker, port, host and certificate folder are fixed (4748, 0.0.0.0, /remote-tls) and the trusted proxy is ignored
+    // (every visitor arrives from Docker's gateway): the rest must come from .env.
+    const fixedInDocker = new Set([
+      'HABBLAUD_REMOTE_PORT',
+      'HABBLAUD_REMOTE_HOST',
+      'HABBLAUD_REMOTE_TLS_DIR',
+      'HABBLAUD_REMOTE_PASSWORD',
+      'HABBLAUD_REMOTE_TRUST_PROXY',
+    ]);
     const read = [...new Set([...server.matchAll(/env\.(HABBLAUD_REMOTE_[A-Z_]+)/g)].map((m) => m[1]))].filter((k) => !fixedInDocker.has(k));
     expect(read.sort()).toEqual(['HABBLAUD_REMOTE_ALLOW', 'HABBLAUD_REMOTE_INSECURE_HTTP', 'HABBLAUD_REMOTE_PASSWORD_HASH', 'HABBLAUD_REMOTE_USER']);
     for (const key of read) expect(compose, key).toMatch(new RegExp(`^\\s+${key}: \\$\\{${key}:-\\}$`, 'm'));
     expect(compose).not.toMatch(/HABBLAUD_REMOTE_PASSWORD: /);
+    expect(compose).not.toMatch(/HABBLAUD_REMOTE_TRUST_PROXY/);
     // The remote port is only published by the docker:up override, after the setup.
     expect(compose).not.toMatch(/4748/);
   });

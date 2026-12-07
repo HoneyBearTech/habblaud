@@ -21,6 +21,13 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
   work as before. A `Host` with port 0 or above 65535 is now refused.
 - **A damaged list of signed-out remote sessions no longer brings them back.** If the file exists but can't be read at
   start-up, whoever was signed in remotely has to sign in again, and the server log says why.
+- **Wrong passwords on the phone login no longer lock the owner out.** The brake after 5 wrong passwords now counts
+  per sending address (an IPv6 address with its whole /64 block), so someone else's guesses don't slow down your
+  correct password. About 60 wrong passwords in 5 minutes from all addresses together pause every sign-in until those
+  5 minutes end, and at most 4 password checks run at once. Behind a reverse proxy (Node mode only), the new setting
+  `HABBLAUD_REMOTE_TRUST_PROXY=<the proxy's IP>` makes Habblaud read the visitor's address from `X-Forwarded-For` and
+  makes the sign-in cookie HTTPS-only when the proxy reports HTTPS, only for requests that come straight from that
+  address. In Docker every visitor still shares one brake.
 
 ### Fixed
 

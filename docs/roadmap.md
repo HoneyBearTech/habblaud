@@ -16,12 +16,14 @@
 
 - **Cache fixes** (2026-12-07, [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26)): the delivery file cache counts a replaced file once, so its total matches what it holds; a full drawing cache drops its oldest quarter instead of everything. From the original project's `8a8ed0d` and `ebd37ae`.
 
+- **Remote login brake per address** (2026-12-07, [PR #27](https://github.com/HoneyBearTech/habblaud/pull/27)): wrong passwords on the phone login are counted per sending address (IPv6 per /64), with an overall ceiling and at most 4 checks at once, so a stranger can't keep the owner locked out; new Node-only setting `HABBLAUD_REMOTE_TRUST_PROXY` for a reverse proxy. From the original project's `4dac45a`.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
   1. ~~Local request checks~~: done 2026-12-07 in [PR #25](https://github.com/HoneyBearTech/habblaud/pull/25).
   2. ~~Cache fixes~~: done 2026-12-07 in [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26).
-  3. Remote login brake per client address instead of one shared lockout (`4dac45a`).
+  3. ~~Remote login brake per client address~~: done 2026-12-07 in [PR #27](https://github.com/HoneyBearTech/habblaud/pull/27).
   4. Mask secrets before cutting text (`1e070c6`, `cf4f16e`, `973a3b7`, and the matching rollout-reader commits). Its tests name the agent tools, so it waits for the edit guard's Habblaud exception.
   5. Hook proof key for hook events that don't arrive on loopback (`438f4c8`, `1b12ce9`, `2842cdc`, `fc38249`). Same wait.
   - Maybe later: web push, plain-language permission cards, replying from the office, Windows and WSL support, the service installer, drawing performance work.
