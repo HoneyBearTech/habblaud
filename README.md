@@ -1149,7 +1149,11 @@ metadata (letter, email, organization) is read on the host by `docker:up` and pa
   `~/.habblaud/codex-hook.key` (only you can read it): the hook signs every call with it, and only acts on an answer
   signed by Habblaud, so another program that takes Habblaud's port while it is stopped can't approve anything (the
   approval stays in the terminal). In Docker, Codex events and approvals only count with that signature, so no one on
-  the network can fake them. Messages to Codex carry the same warning as those to Claude Code: any
+  the network can fake them. This protects against programs that can't read the key: any program running as your own
+  user can read it, and so could act as Habblaud. If you keep more than one copy of Habblaud, after updating check
+  which copy's hook Codex runs: the `command` of the Habblaud hooks in Codex's `hooks.json` (or `/hooks` in Codex)
+  shows its path, and `npm run codex:status` in the copy you use says when the hooks point to another one
+  (`npm run codex:install` there points them back). Messages to Codex carry the same warning as those to Claude Code: any
   program on this machine that talks to Habblaud can leave a message in a session's queue.
 - **What shows up on screen:** activity summaries (tool, file, command or query), session titles,
   tasks and stats (and, in the terminal, the conversation). Don't expose the port on networks you don't

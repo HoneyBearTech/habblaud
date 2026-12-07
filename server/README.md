@@ -379,13 +379,27 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
   answers with HMAC-SHA256(key, `server:<nonce>`). The hook acts on an answer (the event's, the `201` and the decision)
   only with that proof; without a key, with a wrong one or with an unsigned answer it decides nothing and the approval
   stays in the terminal. On Linux without Docker Desktop, when your uid isn't the container's `node` (1000),
-  `docker:up` makes the key 0640 and adds its group to the container (`group_add`), only if that group is private (no
-  other member in `/etc/group`, no other user with it as primary group in `/etc/passwd`); otherwise the key stays 0600
-  and `docker:up` warns. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
+  `docker:up` makes the key 0640 and adds its group to the container (`group_add`), only if the group the file really
+  has (a new key is born 0600 first; it may inherit a setgid folder's group) is private: no other member in any
+  `/etc/group` row with that GID, no other user with it as primary group in `/etc/passwd`, no NIS `+`/`-` lines, and
+  `/etc/nsswitch.conf` lists only `files`, `compat` or `systemd` for passwd and group. Otherwise the key stays 0600
+  and `docker:up` warns. `HABBLAUD_CODEX=0` in the shell or in this folder's `.env` (the shell wins, as in Compose)
+  means no key is created, changed or mounted. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
   so the Docker copy can't read it after its next restart until `npm run docker:up` runs again.
-  Limit: Habblaud's proof covers only the one-time number, not the status or the body of the answer, so it doesn't
-  protect against a program on the port that forwards the hook's call to a second Habblaud with the same key (dev or
-  test runs with the same `HOME`).
+  Limits: the key protects against a program on the port *that can't read the key*; any program running as your own
+  user can read it (and so can sign like Habblaud). Habblaud's proof covers only the one-time number, not the status
+  or the body of the answer, so it doesn't protect against a program on the port that forwards the hook's call to a
+  second Habblaud with the same key (dev or test runs with the same `HOME`). With more than one copy of Habblaud, check
+  after updating which copy's hook Codex runs: the `command` of the Habblaud groups in `<CODEX_HOME>/hooks.json` is the
+  hook's path, and `npm run codex:status` says when the hooks point to another copy (`npm run codex:install` in the
+  copy you use points them back); an older copy's hook sends no proof, so in Docker its events are refused and its
+  approvals stay in the terminal.
+  Only a secured key counts, on the host side: the server, the hook and `docker:up` refuse a symlink, something that
+  isn't a 32-byte regular file, a file owned by someone else, or a mode that gives more than 0600 (0640 when
+  `docker:up` chose group read) and can't be fixed; the hook never fixes, only refuses. The file is opened without
+  following links or waiting on a FIFO and at most 33 bytes are read. A new key is written to a temporary file in the
+  same folder and linked to its name, so a second starter never sees half a key and keeps the first one's. In the
+  container the mounted file is read as it is (its owner and mode are the host's).
 - **Messages** (`messages/*`, `messages/codex.ts`): for Codex agents, `codex queue --thread=<id> --message=<texto>`
   with `CODEX_HOME` = the account's folder (on the host). Outside Docker the server runs the command
   (`HABBLAUD_CODEX_BIN` or `codex` from the PATH); in Docker, the host helper (`npm run codex:bridge`) fetches from

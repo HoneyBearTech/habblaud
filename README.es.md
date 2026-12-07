@@ -1202,7 +1202,12 @@ los pasa al contenedor.
   de Codex comparten una clave secreta, `~/.habblaud/codex-hook.key` (solo tú puedes leerla): el hook firma cada
   llamada con ella y solo actúa ante una respuesta firmada por Habblaud, así que otro programa que ocupe el puerto de
   Habblaud mientras está detenido no puede aprobar nada (la aprobación se queda en la terminal). En Docker, los eventos
-  y las aprobaciones de Codex solo valen con esa firma, así que nadie en la red puede falsificarlos. Los mensajes a Codex
+  y las aprobaciones de Codex solo valen con esa firma, así que nadie en la red puede falsificarlos. Esto protege contra
+  programas que no pueden leer la clave: cualquier programa que se ejecute con tu propio usuario puede leerla y, así,
+  hacerse pasar por Habblaud. Si tienes más de una copia de Habblaud, después de actualizar comprueba qué hook ejecuta
+  Codex: el `command` de los hooks de Habblaud en el `hooks.json` de Codex (o `/hooks` en Codex) muestra su ruta, y
+  `npm run codex:status` en la copia que usas avisa cuando los hooks apuntan a otra (`npm run codex:install` en ella los
+  vuelve a apuntar). Los mensajes a Codex
   tienen la misma advertencia que los de Claude Code: cualquier programa de esta máquina que hable con Habblaud puede
   dejar un mensaje en la cola de una sesión.
 - **Lo que aparece en pantalla:** resúmenes de las actividades (herramienta, archivo, comando o consulta), títulos de

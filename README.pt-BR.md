@@ -1152,7 +1152,11 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   `~/.habblaud/codex-hook.key` (só você a lê): o hook assina cada chamada com ela e só age numa resposta assinada pelo
   Habblaud, então outro programa que ocupe a porta do Habblaud com ele parado não aprova nada (a aprovação fica no
   terminal). No Docker, os eventos e as aprovações do Codex só valem com essa assinatura, então ninguém na rede
-  consegue forjá-los. As mensagens ao Codex têm o mesmo aviso das do Claude Code: qualquer
+  consegue forjá-los. Isso protege contra programas que não conseguem ler a chave: qualquer programa rodando com o seu
+  próprio usuário consegue lê-la e, assim, se passar pelo Habblaud. Se você tem mais de uma cópia do Habblaud, depois
+  de atualizar confira qual hook o Codex roda: o `command` dos hooks do Habblaud no `hooks.json` do Codex (ou o `/hooks`
+  no Codex) mostra o caminho, e o `npm run codex:status` na cópia que você usa avisa quando os hooks apontam para outra
+  (o `npm run codex:install` nela os aponta de volta). As mensagens ao Codex têm o mesmo aviso das do Claude Code: qualquer
   programa desta máquina que fale com o Habblaud consegue deixar uma mensagem na fila de uma sessão.
 - **O que aparece na tela:** resumos das atividades (ferramenta, arquivo, comando ou consulta), títulos das sessões,
   tarefas e estatísticas (e, no terminal, a conversa). Não exponha a porta em redes em que você não

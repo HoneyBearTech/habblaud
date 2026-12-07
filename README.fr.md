@@ -1223,7 +1223,12 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
   (vous seul pouvez la lire) : le hook signe chaque appel avec elle et n'agit que sur une réponse signée par Habblaud,
   donc un autre programme qui prendrait le port de Habblaud pendant qu'il est arrêté ne peut rien approuver
   (l'approbation reste dans le terminal). Dans Docker, les événements et les approbations de Codex ne comptent qu'avec
-  cette signature, donc personne sur le réseau ne peut les falsifier. Les messages à Codex appellent le même avertissement que ceux de Claude Code : n'importe
+  cette signature, donc personne sur le réseau ne peut les falsifier. Cela protège contre les programmes qui ne peuvent
+  pas lire la clé : tout programme qui tourne sous votre propre utilisateur peut la lire et donc se faire passer pour
+  Habblaud. Si vous avez plusieurs copies de Habblaud, après une mise à jour vérifiez quel hook Codex exécute : la
+  `command` des hooks de Habblaud dans le `hooks.json` de Codex (ou `/hooks` dans Codex) montre son chemin, et
+  `npm run codex:status` dans la copie que vous utilisez signale quand les hooks pointent vers une autre
+  (`npm run codex:install` dans celle-ci les fait pointer à nouveau vers elle). Les messages à Codex appellent le même avertissement que ceux de Claude Code : n'importe
   quel programme de cette machine qui parle à Habblaud peut déposer un message dans la file d'une session.
 - **Ce qui apparaît à l'écran :** des résumés des activités (outil, fichier, commande ou requête), les titres des
   sessions, les tâches et les statistiques (et, dans le terminal, la conversation). N'exposez pas le port sur des réseaux
