@@ -553,6 +553,36 @@ describe("permission routes: the Codex hook's guard", () => {
     expect(await hit(srv.base, 'GET', `/api/permissions/${claudeId}/wait?timeout=0.1`, { [REMOTE]: GATEWAY })).toMatchObject({ status: 200, json: { status: 'pending' }, proof: undefined });
   });
 
+  it('Docker: after more than 1,024 other registrations, a live Codex request still needs the proof to wait, and its answers (pending and the decision) are signed', async () => {
+    srv = await serve({ inDocker: true, registry: { maxPending: 2_000 } });
+    const reg = await hit(srv.base, 'POST', '/api/permissions', { [REMOTE]: GATEWAY, ...signed(nonceAt()) }, codexBody());
+    expect(reg.status).toBe(201);
+    const rawId = (reg.json as { id: string }).id;
+    const id = encodeURIComponent(rawId);
+    for (let i = 0; i < 1_100; i += 50) {
+      const batch = Array.from({ length: 50 }, () => hit(srv!.base, 'POST', '/api/permissions', { [REMOTE]: GATEWAY, ...signed(nonceAt()) }, codexBody()));
+      for (const r of await Promise.all(batch)) expect(r.status).toBe(201);
+    }
+    expect(srv.registry!.size).toBe(1_101);
+    expect((await hit(srv.base, 'GET', `/api/permissions/${id}/wait?timeout=0.1`, { [REMOTE]: GATEWAY })).status).toBe(403);
+    expect((await hit(srv.base, 'GET', `/api/permissions/${id}/wait?timeout=0.1`, {})).status).toBe(403);
+    let n = nonceAt();
+    expect(await hit(srv.base, 'GET', `/api/permissions/${id}/wait?timeout=0.1`, { [REMOTE]: GATEWAY, ...signed(n) })).toMatchObject({
+      status: 200,
+      json: { status: 'pending' },
+      proof: keyProof(KEY, 'server', n),
+    });
+    expect(srv.registry!.decide(rawId, { behavior: 'deny' })).toBe('ok');
+    // Decided and not delivered yet: still Codex's request, still only with the proof.
+    expect((await hit(srv.base, 'GET', `/api/permissions/${id}/wait?timeout=0.1`, { [REMOTE]: GATEWAY })).status).toBe(403);
+    n = nonceAt();
+    expect(await hit(srv.base, 'GET', `/api/permissions/${id}/wait?timeout=0.1`, { [REMOTE]: GATEWAY, ...signed(n) })).toMatchObject({
+      status: 200,
+      json: { status: 'decided', behavior: 'deny' },
+      proof: keyProof(KEY, 'server', n),
+    });
+  }, 30_000);
+
   it("outside Docker: from another computer 403 even with proof; through the loopback without proof (older hook) it counts, without the server's proof", async () => {
     srv = await serve();
     expect((await hit(srv.base, 'POST', '/api/permissions', { [REMOTE]: '192.0.2.20', ...signed(nonceAt()) }, codexBody())).status).toBe(403);

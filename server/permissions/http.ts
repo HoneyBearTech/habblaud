@@ -20,8 +20,6 @@ import { tr } from '../../shared/i18n';
 const ITEM = /^\/api\/permissions\/([^/]+)(?:\/(wait|decision))?$/;
 /** Without the process's guard: only the loopback outside Docker (no key, no proof counts). */
 const LOOPBACK_ONLY: CodexHookAuth = { key: undefined, check: () => false, inDocker: false };
-/** Ids of the Codex hook remembered, well above MAX_PENDING: the oldest that leaves no longer waits for anything. */
-const CODEX_IDS_MAX = 1_024;
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {
   res.setHeader('Allow', allow);
@@ -45,12 +43,6 @@ export function waitMs(url: URL): number {
 export function createPermissionRoutes(
   registry: PermissionRegistry,
 ): (req: IncomingMessage, res: ServerResponse, path: string, codexHook?: CodexHookAuth) => void {
-  /**
-   * Requests the Codex hook registered: waiting for them goes through the same guard. The registry can't tell: the
-   * detail is gone as soon as there is a decision, precisely the answer that needs the proof.
-   */
-  const codexIds = new Set<string>();
-
   /** A Codex hook call: false = refused (already answered 403). With the proof, the answer already carries the server's. */
   const codexAllowed = (req: IncomingMessage, res: ServerResponse, codexHook: CodexHookAuth | undefined): boolean => {
     if (verifyHookCall(req, res, codexHook ?? LOOPBACK_ONLY) !== 'denied') return true;
@@ -64,20 +56,15 @@ export function createPermissionRoutes(
     if (codex && !codexAllowed(req, res, codexHook)) return;
     const r = registry.register(body);
     if ('skip' in r) return sendJson(res, 200, { skip: r.skip });
-    if (codex) {
-      codexIds.add(r.id);
-      if (codexIds.size > CODEX_IDS_MAX) codexIds.delete(codexIds.values().next().value!);
-    }
     sendJson(res, 201, r);
   };
 
   const wait = (req: IncomingMessage, res: ServerResponse, id: string, codexHook: CodexHookAuth | undefined) => {
-    if (codexIds.has(id) && !codexAllowed(req, res, codexHook)) return;
+    // The registry's own record says whether the request is Codex's, for as long as it exists (also once decided, until
+    // the decision is delivered): the guard and the signed answer follow it, including the final decision.
+    if (registry.isCodex(id) && !codexAllowed(req, res, codexHook)) return;
     const w = registry.wait(id, waitMs(new URL(req.url ?? '/', 'http://localhost')));
-    if (!w) {
-      codexIds.delete(id);
-      return sendJson(res, 404, { error: tr('unknown request') });
-    }
+    if (!w) return sendJson(res, 404, { error: tr('unknown request') });
     req.socket.setTimeout(0);
     // Connection closed before the answer (the hook died or gave up): drops the wait.
     res.on('close', () => {
@@ -85,7 +72,6 @@ export function createPermissionRoutes(
     });
     w.result.then(
       (result) => {
-        if (result.status !== 'pending') codexIds.delete(id);
         if (!res.destroyed && !res.writableEnded) sendJson(res, 200, result);
       },
       (err) => fail(res, err),
