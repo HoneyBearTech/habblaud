@@ -442,6 +442,9 @@ describe('Host/Origin guard', () => {
     expect(originAllowed('http://localhost', 'localhost:443', allowed)).toBe(false);
     expect(originAllowed('https://other.example', 'habblaud.example', allowed)).toBe(false);
     expect(originAllowed('http://localhost', undefined, allowed)).toBe(false);
+    expect(originAllowed('http://app.localhost.:4747', 'app.localhost:4747', allowed)).toBe(false); // another origin
+    expect(originAllowed('http://app.localhost:4747', 'app.localhost.:4747', allowed)).toBe(false);
+    expect(originAllowed('http://app.localhost.:4747', 'App.localhost.:4747', allowed)).toBe(true);
   });
 
   it('createRequestGuard: another localhost port is refused, and passes with looseLoopbackOrigin', () => {
