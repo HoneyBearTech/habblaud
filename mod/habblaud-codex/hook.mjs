@@ -39,7 +39,7 @@
 // to 127.0.0.1.
 // HABBLAUD_HOOK_DEBUG=1 writes what happens to stderr.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,17 +108,25 @@ export function readConfig(env = process.env) {
 
 /**
  * The hook's local key (~/.habblaud/codex-hook.key); undefined = missing, unreadable or not trusted. Only a regular
- * file (opened without following a link and without waiting on a FIFO) of exactly 32 bytes; outside Windows, also
- * owned by this user and readable by no one else (0600, or 0640 when docker:up lets the key's private group read it).
- * At most 33 bytes are read: a huge file is never read whole.
+ * file of exactly 32 bytes; outside Windows, also owned by this user and readable by no one else (0600, or 0640 when
+ * docker:up lets the key's private group read it). The path is checked with lstat first (a link, a FIFO or a file of
+ * another size is refused before opening, on every platform), then opened without following a link and without
+ * waiting on a FIFO where the system has those flags (O_NOFOLLOW, O_NONBLOCK; Windows has neither), and checked again
+ * with fstat: the same file as the lstat, still a 32-byte regular file. At most 33 bytes are read.
+ * `fsConstants`: the open() flags of this system (a test can leave some out).
  */
-export function readKey(env = process.env) {
+export function readKey(env = process.env, fsConstants = constants) {
   let fd;
   try {
-    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-    fd = openSync(join(env.HOME || homedir(), '.habblaud', KEY_FILE), flags);
+    const file = join(env.HOME || homedir(), '.habblaud', KEY_FILE);
+    const before = lstatSync(file);
+    if (before.isSymbolicLink() || !before.isFile() || before.size !== KEY_BYTES) return undefined;
+    const flags = (fsConstants.O_RDONLY ?? 0) | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    fd = openSync(file, flags);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size !== KEY_BYTES) return undefined;
+    // Swapped between lstat and open (without O_NOFOLLOW a link would have been followed): refused.
+    if (st.ino !== before.ino || st.dev !== before.dev) return undefined;
     const uid = process.getuid?.();
     if (uid !== undefined && (st.uid !== uid || (st.mode & 0o037) !== 0)) return undefined;
     const buf = Buffer.alloc(KEY_BYTES + 1);

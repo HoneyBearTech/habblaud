@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -43,7 +43,7 @@ const ALLOW = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decisi
 /** Functions exported by the hook (plain JavaScript, no types). */
 interface HookModule {
   readConfig(env: NodeJS.ProcessEnv): { port: number; waitMs: number };
-  readKey(env: NodeJS.ProcessEnv): Buffer | undefined;
+  readKey(env: NodeJS.ProcessEnv, fsConstants?: Partial<typeof constants>): Buffer | undefined;
   keyProof(key: Buffer, role: 'hook' | 'server', nonce: string): string;
   provesServer(key: Buffer, nonce: string, header: unknown): boolean;
   codexHomeOf(env: NodeJS.ProcessEnv, input: unknown): string;
@@ -637,6 +637,30 @@ describe('Codex hook.mjs (functions)', () => {
     const t0 = Date.now();
     expect(hook.readKey({ HOME: home })).toBeUndefined();
     expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+
+  it.skipIf(process.platform === 'win32')('readKey without O_NOFOLLOW / O_NONBLOCK (as on Windows): no crash, and lstat still refuses a link, a FIFO and a huge file', () => {
+    const noFlags = { O_RDONLY: constants.O_RDONLY };
+    expect(hook.readKey({ HOME: home }, noFlags)).toEqual(KEY);
+    expect(hook.readKey({ HOME: home }, {})).toEqual(KEY);
+    // A link to a perfectly good key of ours: refused by lstat, before any open that would follow it.
+    const file = writeKey(KEY);
+    const real = join(tmp.dir, 'elsewhere.key');
+    writeFileSync(real, KEY, { mode: 0o600 });
+    chmodSync(real, 0o600);
+    rmSync(file);
+    symlinkSync(real, file);
+    expect(hook.readKey({ HOME: home }, noFlags)).toBeUndefined();
+    rmSync(file);
+    if (hasMkfifo) {
+      execFileSync('mkfifo', ['-m', '600', file]);
+      const t0 = Date.now();
+      expect(hook.readKey({ HOME: home }, noFlags)).toBeUndefined();
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      rmSync(file);
+    }
+    writeFileSync(file, Buffer.alloc(16 * 1024 * 1024, 1), { mode: 0o600 });
+    expect(hook.readKey({ HOME: home }, noFlags)).toBeUndefined();
   });
 
   it('readKey: a huge file is refused by its size, without being read', () => {
