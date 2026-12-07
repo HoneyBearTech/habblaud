@@ -193,7 +193,8 @@ export class RemoteSessions {
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('unexpected format');
       const { notBefore, ...ended } = data as Record<string, unknown>;
       if (notBefore !== undefined) {
-        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore)) throw new Error('unexpected format');
+        // A cut-off later than now was never saved by us, and would lock everyone out.
+        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error('unexpected format');
         if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
       }
       for (const [sig, exp] of Object.entries(ended)) {

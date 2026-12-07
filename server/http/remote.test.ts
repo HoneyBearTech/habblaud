@@ -161,6 +161,20 @@ describe('RemoteSessions', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it.each([1e100, start + 60_000])('a cut-off in the future (%s) is replaced by one at the start-up', (notBefore) => {
+      const earlier = open().issue().token;
+      writeFileSync(file, JSON.stringify({ notBefore }));
+      now += 1000;
+      const restarted = open();
+      expect(restarted.verify(earlier)).toBe(false);
+      expect(saved()).toEqual({ notBefore: now });
+      now += 1000;
+      const fresh = restarted.issue().token;
+      expect(restarted.verify(fresh)).toBe(true);
+      now += 1000;
+      expect(open().verify(fresh)).toBe(true);
+    });
+
     it('a file that cannot be read also counts as damaged', () => {
       const warn = vi.spyOn(log, 'warn');
       const earlier = open().issue().token;
