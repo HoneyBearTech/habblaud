@@ -6,6 +6,7 @@ import {
   describeTool,
   describeWaitingFor,
   looksPortuguese,
+  maskedCut,
   maskSecrets,
   shellWords,
   SPECIAL,
@@ -128,6 +129,78 @@ describe('masked secrets', () => {
     expect(maskSecrets(s)).toBe(s);
   });
 
+  it('masks before cutting: a token split at the old cut does not leak its beginning', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const cases: Array<[{ text: string } | { label: string }, string]> = [
+      [describeTool('Grep', { pattern: `password ${tok}` }), 'Searching for “password gh*_***”'],
+      [describeTool('Glob', { pattern: `src/files/${tok}` }), 'Looking for src/files/gh*_***'],
+      [describeTool('WebSearch', { query: `error with ${tok} in CI` }), 'Searching the web for “error with gh*_*** in…'],
+      [describeTool('WebFetch', { url: `not-a-url ${tok}` }), 'Reading not-a-url gh*_***'],
+      [describePrompt(`use the key ${tok} now`), 'New task: “use the key gh*_*** now”'],
+      [describeCommand(`rg "password ${tok}"`), 'Searching for “password gh*_***”'],
+      [describeCommand(`curl http://localhost:3000/api/${tok}`), 'Testing the local API (:3000/api/gh*_***)'],
+      [describeShellJob('Monitor', { ws: { url: `no-scheme ${tok}` } }), 'Listening to no-scheme gh*_***'],
+    ];
+    for (const [d, text] of cases) {
+      expect('label' in d ? d.label : d.text).toBe(text);
+      expect(JSON.stringify(d)).not.toContain('ghp_A');
+    }
+    // The "waiting for" text was cut and never masked.
+    expect(describeWaitingFor(`waiting on ${tok}`)).toBe('waiting on gh*_***');
+  });
+
+  it('masks before cutting even with plenty of blanks before the secret (the earlier cut does not split the token)', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const results = [
+      describePrompt(`Key:${' '.repeat(220)}${tok}`),
+      describePrompt(`${' '.repeat(215)}DB_PASSWORD="hunter2hunter2hunter2"`),
+      describeCommand(`echo start${' '.repeat(1180)}${tok}`),
+      describeShellJob('Bash', { command: `echo${' '.repeat(1190)} ${tok}`, description: `${' '.repeat(370)}${tok}` }),
+      describeTool('AskUserQuestion', { questions: [{ question: `${' '.repeat(1190)}${tok}`, options: [{ label: 'Yes' }] }] }),
+      // The command heuristic reads only the first 8000 characters: a token across that point cannot show up split.
+      describeCommand(`# ${'x'.repeat(7977)}\ngrep -r ${tok}`),
+    ];
+    for (const d of results) {
+      expect(JSON.stringify(d)).not.toContain('ghp_A');
+      expect(JSON.stringify(d)).not.toContain('hunter2');
+    }
+  });
+
+  it('the command heuristic still reads the lines of a multi-line command', () => {
+    expect(describeCommand('# comment\nnpm test').text).toBe('Running tests');
+    expect(describeCommand('set -e\n# GITHUB_TOKEN=ghp_0123456789abcdefghij\nnpm test').text).toBe('Running tests');
+  });
+
+  it('16 KiB without a secret but full of dots and dashes is described quickly', () => {
+    const text = Array.from({ length: 2000 }, (_, i) => `a.b-c.d-${i}`).join('.').slice(0, 16 * 1024);
+    const start = performance.now();
+    describeTool('Grep', { pattern: text });
+    describeCommand(text);
+    describePrompt(`a.-${'a.-'.repeat(5460)}`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('masking twice gives the same text as masking once, keeping the closing marks', () => {
+    const tok = `ghp_${'A'.repeat(36)}`;
+    const samples = [
+      'GITHUB_TOKEN=ghp_0123456789abcdefghij npm run build',
+      `“token=abc” and (GITHUB_TOKEN=${tok}) and [api_key: abc]`,
+      '"password": "x", "max_tokens": 100',
+      'curl -u admin:s3cr3t -H "Authorization: Bearer abcdef123456" --password hunter2 https://u:p@x.com/?token=abc&x=1',
+      `(sk-proj-0123456789abcdef) ${tok}`,
+    ];
+    for (const s of samples) expect(maskSecrets(maskSecrets(s))).toBe(maskSecrets(s));
+    // A value masked where it was cut, then wrapped in quotes or brackets and masked again with the description.
+    for (const s of ['“token=***”', '(GITHUB_TOKEN=***)', '[api_key: ***]', '“--token ***”', '(--password=***)', '“-u admin:***”', '“Authorization: ***”', '(cookie: ***)']) {
+      expect(maskSecrets(s)).toBe(s);
+    }
+    expect(describeTool('Grep', { pattern: 'token=abc' }).text).toBe('Searching for “token=***”');
+    expect(describeTool('WebSearch', { query: '--password hunter2' }).text).toBe('Searching the web for “--password ***”');
+    expect(describePrompt('DB_PASSWORD=hunter2').text).toBe('New task: “DB_PASSWORD=***”');
+    // A value that only starts with *** is still masked.
+    expect(maskSecrets('token=***-realvalue')).toBe('token=***');
+  });
+
   it('shell: words and segments', () => {
     expect(shellWords(`a 'b c' "d \\"e\\"" f\\ g ''`)).toEqual(['a', 'b c', 'd "e"', 'f g', '']);
     expect(splitShell('a && b | c; d & e 2>&1 || f "x|y" $(g; h)')).toEqual(['a', 'b', 'c', 'd', 'e 2>&1', 'f "x|y" $(g; h)']);
@@ -231,5 +304,39 @@ describe('AskUserQuestion in the office', () => {
 
   it('without valid questions, does not create the field', () => {
     expect(describeTool('AskUserQuestion', {}).questions).toBeUndefined();
+  });
+});
+
+describe('maskedCut', () => {
+  const tok = `ghp_${'A'.repeat(36)}`;
+
+  it('short text: masked, then cut to the length given', () => {
+    expect(maskedCut(`key ${tok} here`)).toBe('key gh*_*** here');
+    expect(maskedCut(`key   ${tok}\n here`, 12)).toBe('key gh*_***…');
+    expect(maskedCut('plain')).toBe('plain');
+  });
+
+  it('without a length keeps the line breaks', () => {
+    expect(maskedCut(`# setup\nexport GITHUB_TOKEN=${tok}\nnpm test`)).toBe('# setup\nexport GITHUB_TOKEN=***\nnpm test');
+  });
+
+  it('over the ceiling, cuts at the last space before it', () => {
+    const out = maskedCut(`${'x'.repeat(16_000)} ${tok}${'y'.repeat(1000)}`);
+    expect(out).toBe('x'.repeat(16_000));
+  });
+
+  it('over the ceiling, cuts at a line break when it is the only whitespace', () => {
+    const out = maskedCut(`${'x'.repeat(16_000)}\n${tok}${'y'.repeat(1000)}`);
+    expect(out).toBe('x'.repeat(16_000));
+    expect(out).not.toContain('ghp_');
+  });
+
+  it('over the ceiling with no whitespace, cuts at the ceiling itself', () => {
+    expect(maskedCut('x'.repeat(20_000))).toBe('x'.repeat(16 * 1024));
+  });
+
+  it('masking an already masked text changes nothing', () => {
+    const once = maskedCut(`“token=abc” (GITHUB_TOKEN=${tok}) --password hunter2`);
+    expect(maskedCut(once)).toBe(once);
   });
 });

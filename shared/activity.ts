@@ -16,7 +16,7 @@ const MAX_OPTIONS = 6;
 
 /** Questions of an AskUserQuestion to show in the office (masked and cut, like the rest). */
 function askQuestions(raw: unknown): AskQuestion[] {
-  const clean = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? truncate(maskSecrets(v.slice(0, n * 4)), n) : '');
+  const clean = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? maskedCut(v, n) : '');
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
   // The positions count in the original (with the invalid entries): the answer through the office comes back by them.
   const qs = Array.isArray(raw) ? raw.slice(0, MAX_QUESTIONS) : [];
@@ -46,6 +46,33 @@ export function truncate(s: string, n: number): string {
   return one.length > n ? `${one.slice(0, Math.max(1, n - 1)).trimEnd()}…` : one;
 }
 
+/**
+ * Ceiling (in characters) of the text that goes through the mask before any visible cut. It is high and fixed on
+ * purpose: what shows on screen comes from much further along than the visible length (the mask shrinks a 300-character
+ * token to a few characters and the spaces collapse), so a cut "proportional" to the visible length would leave part
+ * of a token unmasked.
+ */
+const MASK_CEILING = 16 * 1024;
+const BLANK = /\s/;
+
+/**
+ * Free text from the agent on its way to the screen: masks the secrets BEFORE any cut (a token cut in half no longer
+ * matches the mask and its beginning would leak) and only then truncates to the visible length `max`; without `max`,
+ * returns the whole masked text with its line breaks. The earlier cut only avoids running the expressions over huge
+ * blocks: above the ceiling it falls on the last whitespace at or before it (no token is left half at the end); with
+ * no whitespace, it cuts at the ceiling itself.
+ */
+export function maskedCut(text: string, max?: number): string {
+  let head = text;
+  if (text.length > MASK_CEILING) {
+    let end = MASK_CEILING;
+    while (end > 0 && !BLANK.test(text[end])) end--;
+    head = text.slice(0, end > 0 ? end : MASK_CEILING);
+  }
+  const masked = maskSecrets(head);
+  return max === undefined ? masked : truncate(masked, max);
+}
+
 export function basename(p: string): string {
   const clean = p.replace(/[\\/]+$/, '');
   const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
@@ -56,7 +83,7 @@ function domainOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
-    return truncate(url, 30);
+    return maskedCut(url, 30);
   }
 }
 
@@ -65,13 +92,12 @@ function str(v: unknown): string {
 }
 
 function make(kind: ActivityKind, icon: string, text: string, detail?: string): ActivityDescription {
-  // Masks before cutting (a secret cut in half would leak the beginning); the earlier trim only
-  // avoids running the expressions over huge heredocs.
+  // Masks before cutting (a secret cut in half would leak the beginning), see maskedCut.
   return {
     kind,
     icon,
-    text: truncate(maskSecrets(text.slice(0, MAX_TEXT * 8)), MAX_TEXT),
-    ...(detail ? { detail: truncate(maskSecrets(detail.slice(0, MAX_DETAIL * 4)), MAX_DETAIL) } : {}),
+    text: maskedCut(text, MAX_TEXT),
+    ...(detail ? { detail: maskedCut(detail, MAX_DETAIL) } : {}),
   };
 }
 
@@ -82,27 +108,32 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic)$/i;
 /**
  * Patterns of secrets masked in texts and details (commands, prompts, answers, errors).
  * The details go to the browser and to the feed: a token pasted into a `curl` cannot appear there.
+ * A value already masked (`***`, maybe followed by closing marks such as `”` or `)`) is left alone, so masking twice
+ * gives the same text as masking once: texts are masked where they are cut and again when the description is built.
  */
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   // Private key blocks (PEM).
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, tr('[private key]')],
   // Headers with credentials: Authorization, Cookie, X-Api-Key...
-  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)(\s*:\s*)[^'"\n]+/gi, '$1$2***'],
+  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)(\s*:\s*)(?!\s*\*\*\*[^A-Za-z0-9'"\n]*(?:['"\n]|$))[^'"\n]+/gi, '$1$2***'],
   // Loose Bearer/Basic/Token <valor>.
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 ***'],
-  // URL with user:password.
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/'"]+:)[^\s@/'"]+@/gi, '$1***@'],
+  // URL with user:password. The scheme is tried only from the start of a run of scheme characters (leading digits and
+  // marks skipped): trying it again at every dot or dash inside a long run was quadratic.
+  [/((?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s:@/'"]+:)[^\s@/'"]+@/gi, '$1***@'],
   // Webhook: the host stays, the path with the secret goes.
   [/(\bhttps?:\/\/hooks\.slack\.com\/services\/)T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/gi, '$1***'],
   [/(\bhttps?:\/\/(?:discordapp|discord)\.com\/api\/webhooks\/)\d+\/[A-Za-z0-9_-]+/gi, '$1***'],
   [/(\bhttps?:\/\/api\.telegram\.org\/bot)\d+:[A-Za-z0-9_-]+/gi, '$1***'],
   // curl -u usuario:senha / --user usuario:senha.
-  [/((?:^|\s)(?:-u|--user)\s+['"]?[^\s:'"]+:)[^\s'"]+/g, '$1***'],
+  [/((?:^|\s)(?:-u|--user)\s+['"]?[^\s:'"]+:)(?!\*\*\*[^\sA-Za-z0-9'"]*(?:[\s'"]|$))[^\s'"]+/g, '$1***'],
   // --token X, --password=X, --api-key X...
-  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:\s+|=))(['"]?)[^\s'"]+\2/gi, '$1$2***$2'],
-  // NOME_SENSIVEL=valor / "password": "valor" (GITHUB_TOKEN, DB_PASSWORD, client_secret, api_key...).
+  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:\s+|=))(['"]?)(?!\*\*\*[^\sA-Za-z0-9'"]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
+  // NOME_SENSIVEL=valor / "password": "valor" (GITHUB_TOKEN, DB_PASSWORD, client_secret, api_key...). The name is
+  // tried only from the start of a run of name characters: trying it again at every dot or dash inside a long run was
+  // quadratic.
   [
-    /\b([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?\s*[=:]\s*)(["']?)([^\s"'&;|,}]+)\3/gi,
+    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?\s*[=:]\s*)(["']?)(?!\*\*\*[^\sA-Za-z0-9"'&;|,}]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
     '$1$2$3***$3',
   ],
   // Keys with a known prefix.
@@ -389,7 +420,7 @@ function describeHttp(args: string[]): string {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host === '0.0.0.0' || host === '::1' || /^127\./.test(host)) {
     const path = `${url.port ? `:${url.port}` : ''}${url.pathname === '/' && !url.port ? '/' : url.pathname}`;
-    return `${url.pathname.startsWith('/api') ? tr('Testing the local API') : tr('Testing the local server')} (${truncate(path, 22)})`;
+    return `${url.pathname.startsWith('/api') ? tr('Testing the local API') : tr('Testing the local server')} (${maskedCut(path, 22)})`;
   }
   return tr('Calling {0}', [host.replace(/^www\./, '')]);
 }
@@ -488,7 +519,7 @@ function describeWords(w: string[], depth: number): ActivityDescription | undefi
     const e = args.findIndex((a) => a === '-e' || a === '--regexp');
     const pat = e >= 0 ? args[e + 1] : positionals(args, GREP_VALUED)[0];
     const shown = pat?.replace(/\\\|/g, ' | ').replace(/\\([.()[\]{}+?*^$])/g, '$1');
-    return mk('search', '🔎', shown ? tr('Searching for “{0}”', [truncate(shown, 24)]) : tr('Searching the code'));
+    return mk('search', '🔎', shown ? tr('Searching for “{0}”', [maskedCut(shown, 24)]) : tr('Searching the code'));
   }
   if (/^(ls|find|tree|fd|du|df|eza|exa)$/.test(prog)) return mk('read', '📂', tr('Exploring folders'));
   if (prog === 'cd' || prog === 'pushd') return mk('read', '📂', tr('Changing folders'));
@@ -614,7 +645,9 @@ export function describeCommand(command: string, description?: string): Activity
   const detail = command.trim();
   let found: LineDescription = {};
   try {
-    found = describeLine(detail.slice(0, 8_000), 0);
+    // Masked first with its lines kept (comments, setup lines and loops are still recognised), then the first 8000
+    // characters: a token across that point cannot show up cut in half.
+    found = describeLine(maskedCut(detail).slice(0, 8_000), 0);
   } catch {
     found = {}; // command too strange for the heuristic: falls back to the generic text
   }
@@ -672,10 +705,10 @@ export function describeTool(name: string, rawInput: unknown): ActivityDescripti
     case 'NotebookEdit':
       return make('edit', '📓', tr('Editing notebook {0}', [basename(file)]), file);
     case 'Glob':
-      return make('search', '🔎', tr('Looking for {0}', [truncate(str(input.pattern) || tr('files'), 30)]), str(input.pattern));
+      return make('search', '🔎', tr('Looking for {0}', [maskedCut(str(input.pattern) || tr('files'), 30)]), str(input.pattern));
     case 'Grep': {
       const pat = str(input.pattern);
-      return make('search', '🔎', pat ? tr('Searching for “{0}”', [truncate(pat, 26)]) : tr('Searching the code'), pat);
+      return make('search', '🔎', pat ? tr('Searching for “{0}”', [maskedCut(pat, 26)]) : tr('Searching the code'), pat);
     }
     case 'LS':
       return make('read', '📂', tr('Listing {0}', [basename(file) || tr('folder')]), file);
@@ -692,7 +725,7 @@ export function describeTool(name: string, rawInput: unknown): ActivityDescripti
       return make('run', '🛑', tr('Stopping a process'));
     case 'WebSearch': {
       const q = str(input.query);
-      return make('web', '🌐', q ? tr('Searching the web for “{0}”', [truncate(q, 28)]) : tr('Searching the web'), q);
+      return make('web', '🌐', q ? tr('Searching the web for “{0}”', [maskedCut(q, 28)]) : tr('Searching the web'), q);
     }
     case 'WebFetch': {
       const url = str(input.url);
@@ -771,7 +804,7 @@ export function describeTool(name: string, rawInput: unknown): ActivityDescripti
 
 /** Activity for a user prompt. */
 export function describePrompt(text: string): ActivityDescription {
-  return make('prompt', '📨', tr('New task: “{0}”', [truncate(text, 30)]), text);
+  return make('prompt', '📨', tr('New task: “{0}”', [maskedCut(text, 30)]), text);
 }
 
 export function formatDuration(ms: number): string {
@@ -806,11 +839,11 @@ export function describeShellJob(name: string, rawInput: unknown): { label: stri
   const command = str(input.command).trim() || ws.trim();
   const description = str(input.description).trim();
   let label: string;
-  if (description) label = truncate(maskSecrets(description.slice(0, MAX_TEXT * 8)), MAX_TEXT);
+  if (description) label = maskedCut(description, MAX_TEXT);
   else if (kind === 'monitor') label = ws ? tr('Listening to {0}', [domainOf(ws)]) : tr('Monitoring a process');
   else label = command ? describeCommand(command).text : tr('Terminal command');
   const out: { label: string; command?: string; kind: 'shell' | 'monitor' } = { label, kind };
-  if (command) out.command = truncate(maskSecrets(command.slice(0, MAX_DETAIL * 4)), MAX_DETAIL);
+  if (command) out.command = maskedCut(command, MAX_DETAIL);
   return out;
 }
 
@@ -862,5 +895,5 @@ export function describeWaitingFor(raw: string | undefined): string {
   if (r === 'dialog open') return tr('close an open dialog');
   if (/permission|approve|allow/.test(r)) return tr('approve a permission');
   if (/trust/.test(r)) return tr('trust this folder');
-  return truncate(raw, 40);
+  return maskedCut(raw, 40);
 }

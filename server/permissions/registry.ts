@@ -18,7 +18,7 @@
 // (in Codex the terminal only asks for the approval after the hook finishes, so it is never answered there while it
 // waits).
 import { randomBytes } from 'node:crypto';
-import { describeTool, maskSecrets, truncate } from '../../shared/activity';
+import { describeTool, maskedCut, truncate } from '../../shared/activity';
 import { ANSWER_OTHER_MAX, answerSummary, ASK_TOOL, checkAnswers } from '../../shared/answers';
 import type { Activity, AgentInfo, PermissionAnswer, PermissionDecision, PermissionRequestInfo, PermissionSuggestionInfo } from '../../shared/types';
 import { errMsg, log } from '../log';
@@ -232,7 +232,7 @@ function ruleText(raw: unknown): string | undefined {
   const tool = shortStr(r?.toolName, 200);
   if (!tool) return undefined;
   const content = typeof r?.ruleContent === 'string' && r.ruleContent.trim() ? r.ruleContent : undefined;
-  return truncate(maskSecrets(content ? `${tool}(${content})` : tool), RULE_MAX);
+  return maskedCut(content ? `${tool}(${content})` : tool, RULE_MAX);
 }
 
 /**
