@@ -2,7 +2,7 @@
 // is refused), and creating the key publishes it atomically, so a starter that loses the race reads the winner's
 // whole key and never overwrites it; a temporary file that can't be removed doesn't stop the start, and a filesystem
 // without hard links gets the key created in place. Synthetic keys, temporary folders.
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from '../test/fixtures';
@@ -18,6 +18,8 @@ const faults = vi.hoisted(() => ({
   /** The write (1 = the first writeSync call, 2 = the second...) that fails with ENOSPC. */
   failWrite: 0,
   writes: 0,
+  /** Runs before each lstat of a path (to change the file between two steps of the reader). */
+  beforeLstat: undefined as undefined | ((path: string) => void),
 }));
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -40,7 +42,19 @@ vi.mock('node:fs', async (importOriginal) => {
     if (faults.writes === faults.failWrite) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
     return (fs.writeSync as (...a: unknown[]) => number)(...args);
   }) as typeof fs.writeSync;
-  return { ...fs, default: { ...fs, chmodSync, linkSync, rmSync, writeSync }, chmodSync, linkSync, rmSync, writeSync };
+  const lstatSync = ((path: Parameters<typeof fs.lstatSync>[0], opts?: Parameters<typeof fs.lstatSync>[1]) => {
+    faults.beforeLstat?.(String(path));
+    return fs.lstatSync(path, opts);
+  }) as typeof fs.lstatSync;
+  return {
+    ...fs,
+    default: { ...fs, chmodSync, linkSync, rmSync, writeSync, lstatSync },
+    chmodSync,
+    linkSync,
+    rmSync,
+    writeSync,
+    lstatSync,
+  };
 });
 
 const KEY = Buffer.alloc(32, 1);
@@ -54,6 +68,7 @@ afterEach(() => {
   faults.rmTmp = false;
   faults.failWrite = 0;
   faults.writes = 0;
+  faults.beforeLstat = undefined;
   for (const c of cleanups.splice(0)) c();
 });
 
@@ -181,5 +196,25 @@ describe('creating the key: a write that fails', () => {
     // The next start creates it normally.
     faults.failWrite = 0;
     expect(readHookKey(d, { create: true }).key).toHaveLength(32);
+  });
+});
+
+describe('reading a new short key: the order of the checks', () => {
+  it('a writer that finishes between the first read and the freshness check is accepted (read again after the check)', () => {
+    const d = dir();
+    readHookKey(d, { create: true });
+    const file = join(d, HOOK_KEY_FILE);
+    writeFileSync(file, KEY.subarray(0, 10));
+    if (!noModes) chmodSync(file, 0o600);
+    let lstats = 0;
+    faults.beforeLstat = (p) => {
+      if (p !== file) return;
+      lstats += 1;
+      // 1st lstat: the reader sees 10 bytes. 2nd: the freshness check; the writer finishes just before it.
+      if (lstats === 2) appendFileSync(file, KEY.subarray(10));
+    };
+    const r = readHookKey(d);
+    expect(lstats).toBeGreaterThanOrEqual(3);
+    expect(r.key).toEqual(KEY);
   });
 });

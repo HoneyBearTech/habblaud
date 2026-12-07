@@ -192,14 +192,19 @@ function sleepSync(ms: number): void {
 /**
  * readExisting, waiting a little for a new short file: where the filesystem has no hard links another process creates
  * the key in place (createInPlace), and a reader in between sees it short. Such a file is read again every
- * SETTLE_STEP_MS for up to SETTLE_MS; one that stays the wrong size, or an old one, is still refused as invalid.
+ * SETTLE_STEP_MS for up to SETTLE_MS; one that stays the wrong size, or an old one, is still refused as invalid (by a
+ * read made after the freshness check).
  */
 function readSettled(file: string, mode: number, secure: boolean): HookKeyResult {
   let r = readExisting(file, mode, secure);
   const deadline = Date.now() + SETTLE_MS;
-  while (r.problem === 'invalid' && Date.now() < deadline && freshShortFile(file)) {
-    sleepSync(Math.min(SETTLE_STEP_MS, Math.max(1, deadline - Date.now())));
+  while (r.problem === 'invalid') {
+    const waitMore = Date.now() < deadline && freshShortFile(file);
+    if (waitMore) sleepSync(Math.min(SETTLE_STEP_MS, Math.max(1, deadline - Date.now())));
+    // Read again after the freshness check (and the wait): a writer that finished in between is accepted, so a file is
+    // only refused by a read made after it was found not to be a new short file.
     r = readExisting(file, mode, secure);
+    if (!waitMore) break;
   }
   return r;
 }
