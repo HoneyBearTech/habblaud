@@ -23,6 +23,8 @@ describe('the hook key in the docs', () => {
     expect(doc).toMatch(OWN_USER[file]);
     expect(doc).toContain('`npm run codex:status`');
     expect(doc).toContain('`hooks.json`');
+    // Group read only with local-files accounts; otherwise what to do (uid 1000 or outside Docker).
+    expect(doc).toMatch(/`files`\/`compat`[^|]*uid 1000[^|]*\|$/m);
   });
 
   it('server/README.md: the limit, the multi-copy check, ACLs and HABBLAUD_CODEX_HOOK_KEY', () => {
@@ -34,5 +36,8 @@ describe('the hook key in the docs', () => {
     // ACLs are the user's own choice: Habblaud checks mode, owner and file type, not ACLs.
     expect(doc).toMatch(/Access-control lists \(ACLs\)\s+you put on `~\/\.habblaud`[^.]*are honoured as your choice/);
     expect(doc).toMatch(/not ACLs, so don't add read entries for other users there/);
+    expect(doc).toMatch(/only\s+when your accounts live in the local files alone/);
+    expect(doc).toMatch(/Codex hook events don't reach Habblaud in Docker/);
+    expect(doc).toMatch(/run `docker:up` as a user with uid 1000[^.]*, or run Habblaud outside Docker \(`npm start`\)/);
   });
 });

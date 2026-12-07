@@ -27,8 +27,7 @@ import {
   hostTimeZone,
   isDockerDesktop,
   isPrivateGroup,
-  localAccountsOnly,
-  filesOnly,
+  localFilesOnly,
   readNsswitch,
   getentLookup,
   type AccountLookup,
@@ -608,64 +607,76 @@ describe('docker-up: the local key of the Codex hook', () => {
     expect(isPrivateGroup(1001, 1001, 'mine:x: :\n', PASSWD)).toBe(false);
   });
 
-  /** A getent that answers like the local files (`group`/`passwd` texts), or that fails (undefined). */
-  const getent =
-    (group: string | undefined = GROUP, passwd: string | undefined = PASSWD): AccountLookup =>
-    (db, key) => {
-      if (db === 'passwd') return passwd;
-      if (group === undefined) return undefined;
-      const rows = group.split('\n').filter((l) => key === undefined || l.split(':')[2] === key);
-      return rows.length ? `${rows.join('\n')}\n` : undefined;
-    };
+  const FILES = 'passwd: files\ngroup: files\n';
 
-  it('isPrivateGroup with nsswitch.conf: only files, compat and systemd (checked through getent) are allowed', () => {
-    for (const ok of ['', 'passwd: files\ngroup: files\n', 'passwd:   files systemd\ngroup: compat [NOTFOUND=return] files\ninitgroups: files\n', '# group: sss\nhosts: files dns\n']) {
-      expect(localAccountsOnly(ok), JSON.stringify(ok)).toBe(true);
-      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, ok, getent())).toBe(true);
+  it('localFilesOnly: only files/compat for passwd, group and initgroups (initgroups follows group when missing); anything else, no', () => {
+    for (const ok of [undefined, FILES, 'passwd: compat\ngroup: compat [NOTFOUND=return] files\ninitgroups: files\n', '# group: sss\nhosts: files dns\npasswd:files\ngroup:files\n']) {
+      expect(localFilesOnly(ok), JSON.stringify(ok)).toBe(true);
     }
     for (const bad of [
+      null,
+      '',
+      'hosts: files dns\n',
+      'passwd: files\n',
+      'group: files\n',
+      'passwd: files systemd\ngroup: files systemd\n',
+      'passwd: files\ngroup: files systemd\n',
       'passwd: files sss\ngroup: files sss\n',
       'passwd: files\ngroup: files ldap\n',
-      'group: files winbind\n',
-      'passwd: compat nis\n',
-      'passwd: files [SUCCESS=return] altfiles\n',
-      // initgroups counts too (supplementary groups can come from there).
+      'passwd: files\ngroup: files winbind\n',
+      'passwd: compat nis\ngroup: compat\n',
+      'passwd: files [SUCCESS=return] altfiles\ngroup: files\n',
+      'passwd: files\ngroup: files\ninitgroups: files systemd\n',
       'passwd: files\ngroup: files\ninitgroups: files ldap\n',
-      'initgroups: sss [NOTFOUND=return] files\n',
+      'passwd: files\ngroup: files\ninitgroups: sss [NOTFOUND=return] files\n',
+      'passwd:\ngroup: files\n',
     ]) {
-      expect(localAccountsOnly(bad), JSON.stringify(bad)).toBe(false);
-      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, bad, getent())).toBe(false);
-      // hookKeyAccess keeps 0600 with the warning.
-      expect(hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch: bad, lookup: getent() })).toMatchObject({
-        mode: 0o600,
-        warning: expect.stringMatching(/can't be confirmed/),
-      });
+      expect(localFilesOnly(bad), JSON.stringify(bad)).toBe(false);
     }
   });
 
-  it("isPrivateGroup asks the system's lookup (getent): another member or primary-group user from any source keeps 0600", () => {
-    const access = (nsswitch: string | null, lookup?: AccountLookup) =>
+  /** A getent that answers like the local files (`group`/`passwd` texts). */
+  const getent =
+    (group = GROUP, passwd = PASSWD): AccountLookup =>
+    (db, key) => {
+      if (db === 'passwd') return passwd;
+      const rows = group.split('\n').filter((l) => key === undefined || l.split(':')[2] === key);
+      return rows.length ? `${rows.join('\n')}\n` : '';
+    };
+
+  it('hookKeyAccess grants group read only when the local files prove the group private; any other source keeps 0600 with the warning', () => {
+    const access = (nsswitch: string | null | undefined, lookup?: AccountLookup) =>
       hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch, lookup });
-    const systemd = 'passwd: files systemd\ngroup: files systemd\n';
-    // A normal private group: 0640 with group_add.
-    expect(access(systemd, getent())).toEqual({ mode: 0o640, groupAdd: 1001 });
-    expect(access('', getent())).toEqual({ mode: 0o640, groupAdd: 1001 });
-    // getent lists another member of the group (from a source the files don't show).
-    expect(access(systemd, getent('someone:x:1001:someone,dynuser\n'))).toMatchObject({ mode: 0o600, warning: expect.any(String) });
-    // getent lists another user with the group as primary group.
-    expect(access(systemd, getent(GROUP, `${PASSWD}dynuser:x:61234:1001::/:/usr/sbin/nologin\n`))).toMatchObject({ mode: 0o600, warning: expect.any(String) });
-    // getent missing or failing: fail closed, unless nsswitch says files/compat only (or there is no nsswitch.conf).
+    const refused = { mode: 0o600, warning: expect.stringMatching(/couldn't be proven here/) };
+    // Files only (or no nsswitch.conf) and a private group: 0640 with group_add.
+    expect(access(FILES)).toEqual({ mode: 0o640, groupAdd: 1001 });
+    expect(access(undefined)).toEqual({ mode: 0o640, groupAdd: 1001 });
+    expect(access(FILES, getent())).toEqual({ mode: 0o640, groupAdd: 1001 });
+    // systemd (or any other source) anywhere: 0600, even with getent agreeing.
+    expect(access('passwd: files systemd\ngroup: files systemd\n', getent())).toMatchObject(refused);
+    expect(access(`${FILES}initgroups: files systemd\n`, getent())).toMatchObject(refused);
+    expect(access(`${FILES}initgroups: files ldap\n`, getent())).toMatchObject(refused);
+    // An nsswitch.conf that exists but can't be read, or is empty: 0600.
+    expect(access(null, getent())).toMatchObject(refused);
+    expect(access('', getent())).toMatchObject(refused);
+    // getent can only refuse: another member or another primary-group user it shows keeps 0600.
+    expect(access(FILES, getent('someone:x:1001:someone,dynuser\n'))).toMatchObject(refused);
+    expect(access(FILES, getent(GROUP, `${PASSWD}dynuser:x:61234:1001::/:/usr/sbin/nologin\n`))).toMatchObject(refused);
+  });
+
+  it('an empty or failing getent never grants group read', () => {
+    const empty: AccountLookup = () => '';
     const failing: AccountLookup = () => undefined;
-    const groupOnly: AccountLookup = (db, key) => (db === 'group' ? getent()(db, key) : undefined);
-    for (const broken of [undefined, failing, groupOnly, getent('other:x:2000:\n')]) {
-      expect(access(systemd, broken)).toMatchObject({ mode: 0o600, warning: expect.any(String) });
-      expect(access('passwd: compat\ngroup: files\ninitgroups: files\n', broken)).toEqual({ mode: 0o640, groupAdd: 1001 });
-      expect(access('', broken)).toEqual({ mode: 0o640, groupAdd: 1001 });
+    const notPrivate = { groupDb: `${GROUP.replace('someone:x:1001:', 'someone:x:1001:other')}`, passwdDb: PASSWD };
+    for (const lookup of [empty, failing]) {
+      // Where the files don't prove it, getent saying nothing changes nothing.
+      expect(isPrivateGroup(1001, 1001, notPrivate.groupDb, notPrivate.passwdDb, FILES, lookup)).toBe(false);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, 'passwd: files systemd\ngroup: files systemd\n', lookup)).toBe(false);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, null, lookup)).toBe(false);
+      expect(isPrivateGroup(1001, 1001, '', PASSWD, FILES, lookup)).toBe(false);
+      // Where they do, it stays as the files say.
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, FILES, lookup)).toBe(true);
     }
-    // An nsswitch.conf that exists but can't be read: 0600, whatever getent says.
-    expect(access(null, getent())).toMatchObject({ mode: 0o600, warning: expect.any(String) });
-    expect(filesOnly('passwd: files systemd\n')).toBe(false);
-    expect(filesOnly('')).toBe(true);
   });
 
   it.skipIf(process.platform !== 'linux' || spawnSync('getent', ['group', '0']).status !== 0)("getentLookup asks this computer's getent; a failure is undefined", () => {
@@ -673,10 +684,10 @@ describe('docker-up: the local key of the Codex hook', () => {
     expect(getentLookup('group', 'no-such-group-habblaud-test')).toBeUndefined();
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('readNsswitch: missing = "" (local files), unreadable = null', () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('readNsswitch: missing = undefined (local files), unreadable = null', () => {
     const tmp = tempDir();
     try {
-      expect(readNsswitch(join(tmp.dir, 'none.conf'))).toBe('');
+      expect(readNsswitch(join(tmp.dir, 'none.conf'))).toBeUndefined();
       const f = join(tmp.dir, 'nsswitch.conf');
       writeFileSync(f, 'passwd: files\n');
       expect(readNsswitch(f)).toBe('passwd: files\n');
@@ -696,7 +707,7 @@ describe('docker-up: the local key of the Codex hook', () => {
       const r = hookKeyAccess({ ...base, gid });
       expect(r.mode, String(gid)).toBe(0o600);
       expect(r.groupAdd).toBeUndefined();
-      expect(r.warning).toMatch(/can't read it/);
+      expect(r.warning).toMatch(/can't read the key/);
     }
     // Unreadable group files: when in doubt, 0600 with the warning.
     expect(hookKeyAccess({ ...base, groupDb: '', passwdDb: '' })).toMatchObject({ mode: 0o600, warning: expect.any(String) });
@@ -749,7 +760,7 @@ describe.skipIf(process.platform === 'win32')('docker-up: preparing the hook key
     r = prepareHookKey({ ...base, dir: s.dir, ...privatePrimary(s.realGid) });
     expect(r.file).toBe(realpathSync(s.file));
     expect(r.gid).toBeUndefined();
-    expect(r.warnings).toEqual([expect.stringMatching(/isn't yours alone/)]);
+    expect(r.warnings).toEqual([expect.stringMatching(/couldn't be proven here/)]);
     expect(modeOf(s.file)).toBe(0o600);
   });
 

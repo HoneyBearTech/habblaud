@@ -378,12 +378,17 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
   server accepts a number at most 60 s old or ahead, once (only numbers with a valid proof are remembered), and
   answers with HMAC-SHA256(key, `server:<nonce>`). The hook acts on an answer (the event's, the `201` and the decision)
   only with that proof; without a key, with a wrong one or with an unsigned answer it decides nothing and the approval
-  stays in the terminal. On Linux without Docker Desktop, when your uid isn't the container's `node` (1000),
-  `docker:up` makes the key 0640 and adds its group to the container (`group_add`), only if the group the file really
-  has (a new key is born 0600 first; it may inherit a setgid folder's group) is private: no other member in any
-  `/etc/group` row with that GID, no other user with it as primary group in `/etc/passwd`, no NIS `+`/`-` lines, and
-  `/etc/nsswitch.conf` lists only `files`, `compat` or `systemd` for passwd and group. Otherwise the key stays 0600
-  and `docker:up` warns. `HABBLAUD_CODEX=0` in the shell or in this folder's `.env` (the shell wins, as in Compose)
+  stays in the terminal. On Linux without Docker Desktop, when your uid isn't the container's `node` (1000), the
+  container can only read the key through its group, and `docker:up` gives group read (0640, plus `group_add`) only
+  when your accounts live in the local files alone and the group is provably yours: `/etc/nsswitch.conf` is missing,
+  or its `passwd`, `group` and `initgroups` lines (no `initgroups` line = as `group`) list only `files` or `compat`;
+  and the group the file really has (a new key is born 0600 first; it may inherit a setgid folder's group) has no
+  other member in any `/etc/group` row with that GID, no other user with it as primary group in `/etc/passwd`, and
+  there are no NIS `+`/`-` lines. `getent` is asked too, but only as one more reason to refuse. Any other source
+  (`systemd`, `sss`, `ldap`, `nis`, `winbind`...) or anything that can't be read or confirmed keeps the key 0600 and
+  `docker:up` warns: the container can't read the key, so Codex hook events don't reach Habblaud in Docker and
+  approvals stay in the terminal. To have them, run `docker:up` as a user with uid 1000 (the default first user on
+  most systems), or run Habblaud outside Docker (`npm start`). `HABBLAUD_CODEX=0` in the shell or in this folder's `.env` (the shell wins, as in Compose)
   means no key is created, changed or mounted. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
   so the Docker copy can't read it after its next restart until `npm run docker:up` runs again.
   Limits: the key protects against a program on the port *that can't read the key*; any program running as your own
