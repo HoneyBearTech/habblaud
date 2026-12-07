@@ -20,6 +20,8 @@
 
 - **Secrets hidden before text is shortened** (2026-12-07, [PR #28](https://github.com/HoneyBearTech/habblaud/pull/28)): one helper (`maskedCut`) hides secrets in at most 16 KiB and only then shortens, used for every agent tool's displayed text; task, session and sub-agent titles, roles and branch names are now hidden too. From the original project's `1e070c6`, `cf4f16e`, `973a3b7` and the Codex reader commits.
 
+- **Secret key between Habblaud and the Codex hook** (2026-12-07, [PR #29](https://github.com/HoneyBearTech/habblaud/pull/29)): a 32-byte key in `~/.habblaud/codex-hook.key`, readable only by your account (in one Linux Docker setup, also your private group); the Codex hook and Habblaud sign every call and answer with it, so a program holding Habblaud's port can't approve Codex commands and, in Docker, nobody on the network can post Codex events or approval requests. `docker:up` lends only the key file to the container, read-only. From the original project's `4e482e4`, `438f4c8`, `1b12ce9`, `2842cdc`, `2d58137` and `fc38249`, with stricter checks from review.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
@@ -27,7 +29,7 @@
   2. ~~Cache fixes~~: done 2026-12-07 in [PR #26](https://github.com/HoneyBearTech/habblaud/pull/26).
   3. ~~Remote login brake per client address~~: done 2026-12-07 in [PR #27](https://github.com/HoneyBearTech/habblaud/pull/27).
   4. ~~Mask secrets before cutting text~~: done 2026-12-07 in [PR #28](https://github.com/HoneyBearTech/habblaud/pull/28) (follow-ups under Open).
-  5. Hook proof key for hook events that don't arrive on loopback (`438f4c8`, `1b12ce9`, `2842cdc`, `fc38249`). Same wait.
+  5. ~~Hook proof key~~: done 2026-12-07 in [PR #29](https://github.com/HoneyBearTech/habblaud/pull/29) (follow-ups under Open).
   - Maybe later: web push, plain-language permission cards, replying from the office, Windows and WSL support, the service installer, drawing performance work.
   - Skip: the original project's new agent sources (they clash with this fork's own) and its Windows CI leg (workflows aren't changed by jobs).
   - Almost every change needs adapting by hand: this fork translated the texts and comments to English, so 212 files differ on both sides.
@@ -61,6 +63,12 @@
 - **Copilot credits from other places:** editor and website use isn't in the CLI session files, so the count covers this computer's CLI sessions only.
 - **Copilot subagents** as separate characters: their events live inside the main session's file, and the layout isn't confirmed yet.
 - **Docker single-file mount:** check whether Copilot replaces `open-sessions-state.json` (new inode) or rewrites it in place. If it replaces it, the container's copy goes stale. The source already treats the file as a hint.
+- **Hook key follow-ups** (from PR #29):
+  - Decide whether the other local helpers (the permission hook of the first agent tool, the messages plugin and the host helper) should get the same kind of key. The original project doesn't protect them either.
+  - First real Docker run after merging: check that Codex events and office approvals arrive, and what `docker:up` prints.
+  - Native Linux with a user id other than 1000: group read is given only when every account source is the local files, so most current distributions (which also list `systemd`) keep the key private and Codex in Docker gets no events there. Running Habblaud outside Docker, or as user id 1000, avoids it.
+  - Compose reading `COMPOSE_FILE` from the `.env` file (not only the shell) isn't followed by `docker:up`'s file list yet.
+  - On a filesystem without hard links, a second Habblaud starting in the same instant may still see a half-written key and warn until restart.
 - **Secret masking follow-ups** (from PR #28's review; small, for a later job):
   - The hook scripts cut a very long argument at 8000 characters before the server can hide anything; cutting at a blank there broke card matching, so it was left as it was.
   - A GitHub release link right at the 200,000-character scan limit is skipped rather than half-read.

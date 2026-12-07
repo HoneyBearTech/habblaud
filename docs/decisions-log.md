@@ -1,5 +1,15 @@
 # Decisions log
 
+## 2026-12-07: Secret key between Habblaud and the Codex hook ([PR #29](https://github.com/HoneyBearTech/habblaud/pull/29))
+
+**Following the original project, adapted.** Its key, one-time numbers and signed answers were ported by hand (the fork's files differ). Stricter than upstream: in Docker every call needs the proof, even one from inside the container; the key is loaded or created only when Codex is on; an owned key whose mode was wrong is repaired before reading.
+
+**Only the Codex hook.** The other local helpers have the same gap and the original project doesn't protect them; the owner decides later (roadmap).
+
+**From review, three rounds (the third approved by the owner):** the key file is trusted only if it is a regular 32-byte file owned by you with the expected mode; a new key is published atomically (with a fallback where hard links aren't supported) and a temporary file never stays behind; the hook opens the key without blocking, checks it before and after opening, and refuses redirects; whether a wait needs the proof comes from the request's own record, not a separate list that could forget it; `docker:up` decides group read from the file's real group and only when local account files prove it private, and takes the Codex switch from Compose's own resolved configuration, leaving Codex out when it can't tell.
+
+**Rejected.** The hook refusing a group-readable (0640) key: only `docker:up` sets that mode, after proving the group private, and refusing it would break that setup. Checking access-control lists: ones you add to `~/.habblaud` are your choice (documented). Signing the whole answer instead of its one-time number: the original project doesn't, and a fake server on the port never sees the real server's answers.
+
 ## 2026-12-07: Secrets hidden before text is shortened ([PR #28](https://github.com/HoneyBearTech/habblaud/pull/28))
 
 **One helper.** From the original project: `maskedCut` hides secrets in at most 16 KiB (cut at the last blank) and only then shortens. Beyond upstream: when there is no blank before the ceiling the whole run shows as `***` (it may be a cut-off secret); the fork's third and fourth agent readers, sub-agent roles, branch names, office session names and permission rules use it too.
