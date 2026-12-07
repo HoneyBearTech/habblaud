@@ -15,6 +15,9 @@ const faults = vi.hoisted(() => ({
   link: undefined as undefined | string,
   /** rm of the temporary file is denied. */
   rmTmp: false,
+  /** The write (1 = the first writeSync call, 2 = the second...) that fails with ENOSPC. */
+  failWrite: 0,
+  writes: 0,
 }));
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -32,7 +35,12 @@ vi.mock('node:fs', async (importOriginal) => {
     if (faults.rmTmp && String(path).endsWith('.tmp')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     return fs.rmSync(path, opts);
   };
-  return { ...fs, default: { ...fs, chmodSync, linkSync, rmSync }, chmodSync, linkSync, rmSync };
+  const writeSync = ((...args: Parameters<typeof fs.writeSync>) => {
+    faults.writes += 1;
+    if (faults.writes === faults.failWrite) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    return (fs.writeSync as (...a: unknown[]) => number)(...args);
+  }) as typeof fs.writeSync;
+  return { ...fs, default: { ...fs, chmodSync, linkSync, rmSync, writeSync }, chmodSync, linkSync, rmSync, writeSync };
 });
 
 const KEY = Buffer.alloc(32, 1);
@@ -44,6 +52,8 @@ afterEach(() => {
   faults.beforeLink = undefined;
   faults.link = undefined;
   faults.rmTmp = false;
+  faults.failWrite = 0;
+  faults.writes = 0;
   for (const c of cleanups.splice(0)) c();
 });
 
@@ -148,5 +158,28 @@ describe('creating the key: clean-up and filesystems without hard links', () => 
     expect(r.key).toBeUndefined();
     expect(r.warning).toContain('(EIO)');
     expect(readdirSync(join(tmp.dir, '.habblaud'))).toEqual([]);
+  });
+});
+
+describe('creating the key: a write that fails', () => {
+  it('writing the temporary file fails (ENOSPC): the temporary file is removed, no key, the code is reported', () => {
+    const d = dir();
+    faults.failWrite = 1;
+    const r = readHookKey(d, { create: true });
+    expect(r).toMatchObject({ problem: 'missing', createError: 'ENOSPC' });
+    expect(r.key).toBeUndefined();
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  it('without hard links, writing the key in place fails (ENOSPC): neither the key file nor the temporary file is left', () => {
+    const d = dir();
+    faults.link = 'EOPNOTSUPP';
+    faults.failWrite = 2;
+    const r = readHookKey(d, { create: true });
+    expect(r).toMatchObject({ problem: 'missing', createError: 'ENOSPC' });
+    expect(readdirSync(d)).toEqual([]);
+    // The next start creates it normally.
+    faults.failWrite = 0;
+    expect(readHookKey(d, { create: true }).key).toHaveLength(32);
   });
 });

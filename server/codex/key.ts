@@ -5,7 +5,7 @@
 // server checks age, reuse and proof (in constant time) and answers with its own proof of the same nonce, so the hook
 // knows it is talking to the Habblaud of this computer, and not to whoever took the port. Nothing here throws.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, constants as fsConstants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, type Stats, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, type Stats, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { tr } from '../../shared/i18n';
 
@@ -86,6 +86,11 @@ function readExisting(file: string, mode: number, secure: boolean): HookKeyResul
   }
 }
 
+/** Writes all of `data` at the start of `fd`. */
+function writeAll(fd: number, data: Buffer): void {
+  for (let n = 0; n < data.length; ) n += writeSync(fd, data, n, data.length - n, n);
+}
+
 /** link() errors that mean "this filesystem has no hard links": then the key is created in place (createInPlace). */
 const NO_HARD_LINKS = new Set(['EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'EXDEV', 'ENOSYS']);
 
@@ -109,7 +114,7 @@ function createInPlace(file: string, key: Buffer): string | undefined {
     return String(errCode(err) ?? 'EIO');
   }
   try {
-    for (let n = 0; n < key.length; ) n += writeSync(fd, key, n, key.length - n);
+    writeAll(fd, key);
     return undefined;
   } catch (err) {
     try {
@@ -134,11 +139,17 @@ function publishKey(dir: string, file: string): Published {
   const tmp = join(dir, `.${HOOK_KEY_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   const key = randomBytes(KEY_BYTES);
   const out: Published = {};
-  let wroteTmp = false;
+  // Ours from the moment the exclusive open succeeds: a write that fails (ENOSPC...) still removes it.
+  let ownTmp = false;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(tmp, key, { mode: 0o600, flag: 'wx' });
-    wroteTmp = true;
+    const fd = openSync(tmp, 'wx', 0o600);
+    ownTmp = true;
+    try {
+      writeAll(fd, key);
+    } finally {
+      closeSync(fd);
+    }
     try {
       linkSync(tmp, file);
     } catch (err) {
@@ -148,7 +159,7 @@ function publishKey(dir: string, file: string): Published {
   } catch (err) {
     out.error = String(errCode(err) ?? 'EIO');
   }
-  if (wroteTmp) {
+  if (ownTmp) {
     try {
       rmSync(tmp, { force: true });
     } catch {
