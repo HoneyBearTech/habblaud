@@ -63,9 +63,21 @@ export function parseOptions(argv, env = process.env) {
   };
 }
 
-/** Cuts long texts in the arguments (the content of a huge Write, for example). */
+/**
+ * A long text cut to `max` characters at its last blank at or before the limit, so a secret is never sent cut in half
+ * (the server masks secrets, and the start of a cut one no longer looks like a secret). With no blank there, the text
+ * is one unbroken run that may itself be a secret: it goes as `***`.
+ */
+export function cutText(s, max) {
+  if (s.length <= max) return s;
+  let end = max;
+  while (end > 0 && !/\s/.test(s[end])) end--;
+  return end > 0 ? s.slice(0, end) : '***';
+}
+
+/** Cuts long texts in the arguments (the content of a huge Write, for example), see cutText. */
 export function trimInput(v, max = MAX_STRING, depth = 0) {
-  if (typeof v === 'string') return v.length > max ? v.slice(0, max) : v;
+  if (typeof v === 'string') return cutText(v, max);
   if (depth > 8 || v === null || typeof v !== 'object') return v;
   if (Array.isArray(v)) return v.slice(0, 200).map((x) => trimInput(x, max, depth + 1));
   const out = {};
