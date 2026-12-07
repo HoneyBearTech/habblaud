@@ -1,10 +1,10 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../accounts/service';
-import { setQuiet } from '../log';
+import { log, setQuiet } from '../log';
 import { NameStore } from '../model/names';
 import { Office } from '../model/office';
 import { tempDir } from '../test/fixtures';
@@ -104,6 +104,98 @@ describe('RemoteSessions', () => {
     expect(restarted.verify(phone)).toBe(false);
     expect(restarted.verify(other)).toBe(true);
     tmp.cleanup();
+  });
+
+  describe('list of ended tokens that is damaged or cannot be saved', () => {
+    const start = 1_800_000_000_000;
+    let tmp: ReturnType<typeof tempDir>;
+    let file: string;
+    let now: number;
+    const open = () => new RemoteSessions(SECRET, CFG, () => now, file);
+    const saved = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>;
+
+    beforeEach(() => {
+      tmp = tempDir();
+      file = join(tmp.dir, 'data', 'remote-revoked.json');
+      mkdirSync(dirname(file), { recursive: true });
+      now = start;
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      tmp.cleanup();
+    });
+
+    it.each(['{ broken', '[]', '5', 'null', '"text"', '{"notBefore":"soon"}'])('%s: earlier sessions stop working, new ones work', (content) => {
+      const warn = vi.spyOn(log, 'warn');
+      const earlier = open().issue().token;
+      writeFileSync(file, content);
+      now += 1000;
+      const restarted = open();
+      expect(restarted.verify(earlier)).toBe(false);
+      // Same millisecond as the start-up.
+      expect(restarted.verify(restarted.issue().token)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('is unreadable');
+    });
+
+    it('a file that cannot be read also counts as damaged', () => {
+      const warn = vi.spyOn(log, 'warn');
+      const earlier = open().issue().token;
+      mkdirSync(file); // reading a folder fails with an error other than "no such file"
+      now += 1000;
+      expect(open().verify(earlier)).toBe(false);
+      expect(warn.mock.calls[0][0]).toContain('is unreadable');
+    });
+
+    it('the cut-off survives a restart and a sign-out, and is dropped after 30 days', () => {
+      const earlier = open().issue().token;
+      writeFileSync(file, '{ broken');
+      now += 1000;
+      const cutOff = now;
+      const restarted = open();
+      expect(saved()).toEqual({ notBefore: cutOff });
+      now += 1000;
+      const kept = restarted.issue().token;
+      now += 1; // tokens issued in the same millisecond are identical
+      const ended = restarted.issue().token;
+      now += 1000;
+      restarted.revoke(ended);
+      expect(saved().notBefore).toBe(cutOff);
+      now += 1000;
+      const again = open();
+      expect(again.verify(earlier)).toBe(false);
+      expect(again.verify(ended)).toBe(false);
+      expect(again.verify(kept)).toBe(true);
+      now = cutOff + SESSION_MS + 1;
+      const later = open();
+      later.revoke(later.issue().token);
+      expect(saved()).not.toHaveProperty('notBefore');
+    });
+
+    it('a missing file changes nothing, and an older file without the cut-off still loads', () => {
+      const warn = vi.spyOn(log, 'warn');
+      const first = open();
+      const earlier = first.issue().token;
+      const ended = new RemoteSessions(SECRET, CFG, () => now + 1).issue().token;
+      now += 1000;
+      expect(open().verify(earlier)).toBe(true);
+      writeFileSync(file, JSON.stringify({ [ended.split('.')[2]]: now + SESSION_MS }));
+      const restarted = open();
+      expect(restarted.verify(earlier)).toBe(true);
+      expect(restarted.verify(ended)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('a failed save is logged, and the sign-out still holds in memory', () => {
+      const warn = vi.spyOn(log, 'warn');
+      const sessions = open();
+      const token = sessions.issue().token;
+      mkdirSync(`${file}.tmp`); // the temporary file cannot be written
+      sessions.revoke(token);
+      expect(sessions.verify(token)).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("couldn't save");
+    });
   });
 
   it('loadSecret creates the secret with permission 600 and reuses it', () => {

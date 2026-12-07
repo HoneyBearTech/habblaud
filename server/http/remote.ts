@@ -27,6 +27,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { errMsg, log } from '../log';
 import { parsePasswordHash, verifyPassword, type PasswordHash } from '../remote/password';
 import { hostAllowed } from './guard';
 import { getLocale, tr } from '../../shared/i18n';
@@ -133,6 +134,8 @@ export class RemoteSessions {
   private readonly key: Buffer;
   /** Signature -> expiry of the tokens ended by "Sign out" before expiring (the deleted cookie is not enough: a copy would work until it expires). */
   private readonly revoked = new Map<string, number>();
+  /** Tokens signed in before this don't work (the list of ended tokens was unreadable at a start-up); 0 = no cut-off. */
+  private notBefore = 0;
 
   constructor(
     secret: Buffer,
@@ -157,7 +160,7 @@ export class RemoteSessions {
 
   verify(token: string | undefined): boolean {
     const parsed = this.parse(token);
-    return !!parsed && !this.revoked.has(parsed.sig);
+    return !!parsed && parsed.exp - SESSION_MS >= this.notBefore && !this.revoked.has(parsed.sig);
   }
 
   /** Ends this token ("Sign out" button); an invalid or expired token changes nothing. */
@@ -181,28 +184,45 @@ export class RemoteSessions {
     return expected.length === got.length && timingSafeEqual(expected, got) ? { exp, sig: m[2] } : undefined;
   }
 
+  /** Only a missing file means nobody ended yet: any other problem with it ends the sessions signed in before now. */
   private loadRevoked(): void {
     if (!this.revokedFile) return;
+    const now = this.now();
     try {
       const data: unknown = JSON.parse(readFileSync(this.revokedFile, 'utf8'));
-      const now = this.now();
-      for (const [sig, exp] of Object.entries(data as Record<string, unknown>)) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('unexpected format');
+      const { notBefore, ...ended } = data as Record<string, unknown>;
+      if (notBefore !== undefined) {
+        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore)) throw new Error('unexpected format');
+        if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
+      }
+      for (const [sig, exp] of Object.entries(ended)) {
         if (/^[A-Za-z0-9_-]{43}$/.test(sig) && typeof exp === 'number' && exp > now) this.revoked.set(sig, exp);
       }
-    } catch {
-      // no file (or unreadable): nobody ended yet
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      this.notBefore = now;
+      // A JSON error quotes the file, which holds parts of session tokens: it stays out of the log.
+      const reason = err instanceof SyntaxError ? 'invalid JSON' : errMsg(err);
+      log.warn(tr('Remote access: the list of signed-out sessions is unreadable ({0}); whoever was signed in has to sign in again.', [reason]));
+      // Saved right away, so the next start-up keeps this same cut-off.
+      this.saveRevoked();
     }
   }
 
   private saveRevoked(): void {
     if (!this.revokedFile) return;
+    // After SESSION_MS every token older than the cut-off has expired by itself.
+    if (this.now() > this.notBefore + SESSION_MS) this.notBefore = 0;
+    const data = { ...Object.fromEntries(this.revoked), ...(this.notBefore ? { notBefore: this.notBefore } : {}) };
     try {
       mkdirSync(dirname(this.revokedFile), { recursive: true });
       const tmp = `${this.revokedFile}.tmp`;
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.revoked)), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
       renameSync(tmp, this.revokedFile);
-    } catch {
+    } catch (err) {
       // it stays valid in memory until the next restart
+      log.warn(tr("Remote access: couldn't save the list of signed-out sessions ({0}); it only holds until the next restart.", [errMsg(err)]));
     }
   }
 }
