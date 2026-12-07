@@ -2430,6 +2430,7 @@ export const ES: Readonly<Record<string, string>> = {
   "Remote access: couldn't listen on port {0} ({1}).": "Acceso remoto: no se pudo escuchar en el puerto {0} ({1}).",
   "Remote access: the list of signed-out sessions is unreadable ({0}); whoever was signed in has to sign in again.": "Acceso remoto: la lista de sesiones cerradas es ilegible ({0}); quien estaba conectado tiene que volver a iniciar sesión.",
   "Remote access: couldn't save the list of signed-out sessions ({0}); it only holds until the next restart.": "Acceso remoto: no se pudo guardar la lista de sesiones cerradas ({0}); solo vale hasta el próximo reinicio.",
+  "unexpected format": "formato inesperado",
   "   Remote access: certificate reloaded.": "   Acceso remoto: certificado recargado.",
   "   Remote access: new certificate unreadable, keeping the previous one ({0}).": "   Acceso remoto: el certificado nuevo es ilegible, se mantiene el anterior ({0}).",
   "Use https://": "Usa https://",

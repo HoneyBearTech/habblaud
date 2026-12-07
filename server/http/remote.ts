@@ -190,23 +190,23 @@ export class RemoteSessions {
     const now = this.now();
     try {
       const data: unknown = JSON.parse(readFileSync(this.revokedFile, 'utf8'));
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('unexpected format');
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(tr('unexpected format'));
       const { notBefore, ...ended } = data as Record<string, unknown>;
       if (notBefore !== undefined) {
         // A cut-off later than now was never saved by us, and would lock everyone out.
-        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error('unexpected format');
+        if (typeof notBefore !== 'number' || !Number.isFinite(notBefore) || notBefore > now) throw new Error(tr('unexpected format'));
         if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
       }
       for (const [sig, exp] of Object.entries(ended)) {
         // A damaged entry would bring that signed-out session back.
-        if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || typeof exp !== 'number' || !Number.isFinite(exp)) throw new Error('unexpected format');
+        if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || typeof exp !== 'number' || !Number.isFinite(exp)) throw new Error(tr('unexpected format'));
         if (exp > now) this.revoked.set(sig, exp);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
       this.notBefore = now;
       // A JSON error quotes the file, which holds parts of session tokens: it stays out of the log.
-      const reason = err instanceof SyntaxError ? 'invalid JSON' : errMsg(err);
+      const reason = err instanceof SyntaxError ? tr('invalid JSON') : errMsg(err);
       log.warn(tr('Remote access: the list of signed-out sessions is unreadable ({0}); whoever was signed in has to sign in again.', [reason]));
       // Saved right away, so the next start-up keeps this same cut-off.
       this.saveRevoked();
