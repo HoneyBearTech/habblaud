@@ -69,7 +69,7 @@ import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacySta
 import { makeClaudeRunner, MIN_CLAUDE_VERSION, readPackageVersion, updateInstalledMods, type ModUpdateResult } from './mod-install';
 import { tr } from '../shared/i18n';
 import { composeEnvValue, readEnvValue } from '../server/remote/envfile';
-import { parseWorldConfig } from '../server/config';
+import { isTruthy, parseWorldConfig } from '../server/config';
 import { ensureServerCert, remoteTargets, remoteTlsBase, tlsPaths } from '../server/remote/tls';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -424,14 +424,49 @@ export function codexAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
 }
 
 /**
- * HABBLAUD_CODEX turned off (0, false, off, no) for the container: from the environment of whoever runs docker:up or,
- * when it isn't set there, from this folder's .env (`envFile`, read by Compose's rules: composeEnvValue), the same
- * precedence as Compose. Off = nothing from
- * Codex is mounted and the hook key is neither created, changed nor lent.
+ * HABBLAUD_CODEX turned off (0, false, off, no) for the container, read without Compose (the fallback of
+ * codexSwitchFromCompose): from the environment of whoever runs docker:up or, when it isn't set there, from this
+ * folder's .env (`envFile`, read by Compose's rules: composeEnvValue), the same precedence as Compose. Off = nothing
+ * from Codex is mounted and the hook key is neither created, changed nor lent.
  */
 export function codexDisabled(env: NodeJS.ProcessEnv, envFile = ''): boolean {
   const v = ('HABBLAUD_CODEX' in env ? env.HABBLAUD_CODEX : composeEnvValue(envFile, 'HABBLAUD_CODEX'))?.trim();
   return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
+}
+
+/** The service of docker-compose.yml whose environment the server gets. */
+const COMPOSE_SERVICE = 'habblaud';
+
+/**
+ * Whether Codex is off in the container, from Compose's own resolved configuration (`docker compose config --format
+ * json`, without the override): `services.habblaud.environment.HABBLAUD_CODEX`, read the way the server does (empty
+ * or missing = on; otherwise on only when truthy, isTruthy). `rendered` undefined (the command failed) or not a
+ * configuration with that service: `fallback()` (codexDisabled) and `fromCompose: false`, so docker:up can say so.
+ */
+export function codexSwitchFromCompose(rendered: string | undefined, fallback: () => boolean): { disabled: boolean; fromCompose: boolean } {
+  let service: unknown;
+  try {
+    service = rendered === undefined ? undefined : (JSON.parse(rendered) as { services?: Record<string, unknown> }).services?.[COMPOSE_SERVICE];
+  } catch {
+    service = undefined;
+  }
+  if (!service || typeof service !== 'object') return { disabled: fallback(), fromCompose: false };
+  const env = (service as { environment?: unknown }).environment;
+  let raw: unknown;
+  if (Array.isArray(env)) {
+    // The list form (`- KEY=value`); the last one wins.
+    for (const item of env) if (typeof item === 'string' && item.startsWith('HABBLAUD_CODEX=')) raw = item.slice('HABBLAUD_CODEX='.length);
+  } else if (env && typeof env === 'object') {
+    raw = (env as Record<string, unknown>).HABBLAUD_CODEX;
+  }
+  const value = raw === undefined || raw === null ? '' : String(raw).trim();
+  return { disabled: !!value && !isTruthy(value), fromCompose: true };
+}
+
+/** `docker compose config --format json` of this folder's docker-compose.yml alone (the override is left out), or undefined. */
+function composeConfig(): string | undefined {
+  const r = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', 'config', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : undefined;
 }
 
 /**
@@ -1120,7 +1155,9 @@ async function up(opts: Options, port: number): Promise<void> {
   // Codex folder (CODEX_HOME) listed or found as if it were Claude Code's: it is not mounted as a Claude account.
   // It goes in (only the conversations and the locks) as a Codex account, just below.
   const claudeRefused = codexDirsRefused(process.env, HOME);
-  const codexDirs = codexDisabled(process.env, readEnvFile()) ? [] : discoverCodexDirs(process.env, HOME);
+  const codexSwitch = codexSwitchFromCompose(composeConfig(), () => codexDisabled(process.env, readEnvFile()));
+  if (!codexSwitch.fromCompose) warn(tr("couldn't ask Docker Compose for HABBLAUD_CODEX (docker compose config); read it from the shell and .env instead."));
+  const codexDirs = codexSwitch.disabled ? [] : discoverCodexDirs(process.env, HOME);
   for (const dir of claudeRefused) if (!codexDirs.includes(dir)) warn(tr('{0} is a Codex folder, not a Claude Code one; account skipped.', [tildify(dir)]));
   const codexAccounts = detectCodexAccounts(codexDirs, {
     home: HOME,

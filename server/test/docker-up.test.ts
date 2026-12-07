@@ -14,6 +14,7 @@ import {
   CODEX_MOUNTED_SUBDIRS,
   codexAccountsPayload,
   codexDisabled,
+  codexSwitchFromCompose,
   COPILOT_MOUNTED_FILES,
   COPILOT_MOUNTED_SUBDIRS,
   copilotAccountsPayload,
@@ -176,6 +177,29 @@ describe('docker-up', () => {
     expect(codexDisabled({}, 'HABBLAUD_CODEX=1 # enabled\n')).toBe(false);
     expect(codexDisabled({}, 'HABBLAUD_CODEX=0 # off for now\n')).toBe(true);
     expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=1\nHABBLAUD_CODEX=0\n')).toBe(false);
+  });
+
+  it("codexSwitchFromCompose: Compose's resolved HABBLAUD_CODEX decides, read as the server does; a failure falls back", () => {
+    const rendered = (environment: unknown) => JSON.stringify({ name: 'habblaud', services: { habblaud: { image: 'habblaud:local', environment } } });
+    const never = () => {
+      throw new Error('the fallback must not run when Compose answered');
+    };
+    // `HABBLAUD_CODEX: 0` in the YAML: Compose renders the string "0" (a number is read the same way).
+    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '0' }), never)).toEqual({ disabled: true, fromCompose: true });
+    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: 0 }), never)).toEqual({ disabled: true, fromCompose: true });
+    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: 'off' }), never)).toEqual({ disabled: true, fromCompose: true });
+    // `${OFFICE_CODEX}` already interpolated by Compose to 1: on.
+    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '1' }), never)).toEqual({ disabled: false, fromCompose: true });
+    expect(codexSwitchFromCompose(rendered(['OTHER=x', 'HABBLAUD_CODEX=0', 'HABBLAUD_CODEX=1']), never)).toEqual({ disabled: false, fromCompose: true });
+    // Missing or empty: the server's default, on.
+    expect(codexSwitchFromCompose(rendered({ OTHER: '0' }), never)).toEqual({ disabled: false, fromCompose: true });
+    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '' }), never)).toEqual({ disabled: false, fromCompose: true });
+    expect(codexSwitchFromCompose(rendered(undefined), never)).toEqual({ disabled: false, fromCompose: true });
+    // The command failed, or the output isn't a configuration with the service: the fallback reader, said so.
+    for (const bad of [undefined, '', 'not json', JSON.stringify({ services: { other: {} } }), JSON.stringify({})]) {
+      expect(codexSwitchFromCompose(bad, () => true), JSON.stringify(bad)).toEqual({ disabled: true, fromCompose: false });
+      expect(codexSwitchFromCompose(bad, () => false)).toEqual({ disabled: false, fromCompose: false });
+    }
   });
 
   it('Copilot: mounts ONLY session-state/ and the open-sessions-state.json file (read-only), skipping a missing file', () => {

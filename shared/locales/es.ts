@@ -3420,4 +3420,5 @@ export const ES: Readonly<Record<string, string>> = {
   "Codex: couldn't create the hook key {0} ({1}); Codex approvals stay in the terminal.": "Codex: no se pudo crear la clave del hook {0} ({1}); las aprobaciones de Codex se quedan en la terminal.",
   "couldn't create {0} ({1}); Codex hook events and approvals will be refused in the container.": "no se pudo crear {0} ({1}); los eventos y las aprobaciones del hook de Codex se rechazarán en el contenedor.",
   "the Codex hook key is ready, but its temporary file {0} couldn't be removed; you can delete it.": "la clave del hook de Codex está lista, pero no se pudo eliminar su archivo temporal {0}; puedes borrarlo.",
+  "couldn't ask Docker Compose for HABBLAUD_CODEX (docker compose config); read it from the shell and .env instead.": "no se pudo preguntar a Docker Compose por HABBLAUD_CODEX (docker compose config); se leyó del shell y del .env.",
 };
