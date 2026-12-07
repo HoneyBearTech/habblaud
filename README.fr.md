@@ -1133,7 +1133,9 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
 - **Secrets masqués :** les tokens et mots de passe au format connu (`Bearer`, `-u usuário:senha`, `TOKEN=`, clés
   `sk-…`, `ghp_…`, `AKIA…`, JWT, mots de passe dans les URL) deviennent `***` avant d'arriver au navigateur.
 - **Protégé contre les sites malveillants :** le serveur refuse les adresses qui ne sont pas `localhost`/IP (DNS
-  rebinding) et les `POST` venant d'autres origines (CSRF), et empêche l'intégration de la page dans d'autres sites.
+  rebinding) et les `POST` venant d'autres origines (CSRF), et empêche l'intégration de la page dans d'autres sites. Depuis un
+  navigateur, les modifications ne sont acceptées que depuis la page de Habblaud (même adresse et même port) ou un nom de
+  `HABBLAUD_ALLOWED_HOSTS` ; les autres ports locaux, seulement en mode développement.
 - **Terminal local uniquement :** la conversation complète des sessions (et l'historique des sessions terminées, avec
   leurs titres) ne sort du serveur que si Habblaud est accessible uniquement depuis l'ordinateur lui-même
   (`HABBLAUD_HOST` local en Node ; `HABBLAUD_BIND` local dans Docker) — impossible de
@@ -1147,7 +1149,7 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
 - **Répondre depuis le bureau, en local uniquement :** valider ou refuser agit sur les sessions, cela suit donc le même
   verrou que le terminal (bind local, `Host` local, pas de proxys ni de tunnels) et n'existe qu'avec le hook de
   permission (celui du plugin `habblaud-permissoes` ou celui de l'ancienne méthode) installé par vous. Les réponses
-  exigent du JSON et une origine locale (un site ouvert dans le navigateur ne peut pas les envoyer), le hook ne parle
+  exigent du JSON et l'origine de Habblaud (un site ouvert dans le navigateur ne peut pas les envoyer), le hook ne parle
   qu'à `127.0.0.1` et, dans le doute — Habblaud hors service, erreur, délai écoulé —, il se termine sans décider : c'est
   le terminal qui compte. La commande complète ou le diff ne sortent du serveur que pour qui a ouvert la page depuis
   l'ordinateur lui-même. « Toujours autoriser » n'applique qu'une règle que Claude Code lui-même a proposée pour cette
@@ -1157,7 +1159,7 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
   Exception : le [téléphone avec connexion](#téléphone-avec-connexion-et-https-valider-les-demandes) répond aussi (c'est son réglage par défaut) et voit la même commande ou le même diff.
 - **Envoyer des messages, en local uniquement — avec un avertissement :** le message entre dans la session comme si vous
   l'aviez tapé, donc tout ce que l'agent peut faire à votre demande s'applique. Cela suit le même verrou (bind local,
-  `Host` local, JSON et origine locale, si bien qu'un site ouvert dans le navigateur ne peut pas en envoyer), mais
+  `Host` local, JSON et origine de Habblaud, si bien qu'un site ouvert dans le navigateur ne peut pas en envoyer), mais
   **n'importe quel programme de cette machine** qui parle à `http://localhost:4747` — y compris un agent qui exécute une
   commande — peut déposer un message pour une autre session qui a le plugin. Si cela ne vous convient pas (ordinateur
   partagé, agents qui tournent sans supervision), n'installez pas le plugin (`npm run mod:install -- --sem-mensagens`)
@@ -1167,7 +1169,7 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
 - **Terminal interactif, sur activation — avec un avertissement :** avec `HABBLAUD_PTY=1`, le bureau ouvre Claude Code
   dans n'importe quel dossier, y tape (y compris `!comando`, qui s'exécute dans le shell) et ferme ou reprend des
   sessions ouvertes dans d'autres terminaux. Cela suit le même verrou que le terminal (bind local, `Host` local, pas de
-  proxys ni de tunnels) et chaque requête doit venir de l'ordinateur lui-même, avec une origine locale (un site ouvert
+  proxys ni de tunnels) et chaque requête doit venir de l'ordinateur lui-même, avec l'origine de Habblaud (un site ouvert
   dans le navigateur ne peut pas en envoyer). Malgré tout, **n'importe quel programme de cette machine** qui parle à
   `http://localhost:4747` — y compris un agent qui exécute une commande — obtient ce pouvoir. Avant de mettre fin à un
   processus externe, Habblaud vérifie dans le registre des sessions et dans le système que ce PID correspond toujours à
@@ -1190,8 +1192,8 @@ avec `no-new-privileges`. Les métadonnées des comptes (lettre, e-mail, organis
   pièces jointes.
 - **Éditeur de personnage, en local uniquement :** enregistrer ou revenir au tirage au sort modifie le bureau et écrit
   dans `names.json`, cela suit donc le même verrou que le terminal (bind local, `Host` local, pas de proxys ni de
-  tunnels) : sans lui, le crayon n'apparaît pas et le serveur répond `403`. Les modifications exigent du JSON et une
-  origine locale. `HABBLAUD_TERMINAL=0` le désactive aussi.
+  tunnels) : sans lui, le crayon n'apparaît pas et le serveur répond `403`. Les modifications exigent du JSON et
+  l'origine de Habblaud. `HABBLAUD_TERMINAL=0` le désactive aussi.
 - **Statistiques de Ma journée :** uniquement des chiffres agrégés (temps par statut, comptages, tokens, coût) avec les
   noms de projet, de compte et d'agent, conservés dans `HABBLAUD_DATA_DIR/stats/` pendant 30 jours — rien de la conversation.
 - **Codex :** Habblaud ne lit que les conversations (`sessions/`, `archived_sessions/`) et les verrous des sessions

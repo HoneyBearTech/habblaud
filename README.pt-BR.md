@@ -1071,7 +1071,9 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
 - **Segredos mascarados:** tokens e senhas com formato conhecido (`Bearer`, `-u usuário:senha`, `TOKEN=`, chaves
   `sk-…`, `ghp_…`, `AKIA…`, JWTs, senhas em URLs) viram `***` antes de chegar ao navegador.
 - **Protegido contra sites maliciosos:** o servidor recusa endereços que não sejam `localhost`/IP (DNS rebinding) e
-  `POST` vindos de outras origens (CSRF), e não deixa a página ser embutida em outros sites.
+  `POST` vindos de outras origens (CSRF), e não deixa a página ser embutida em outros sites. Pelo
+  navegador, mudanças só são aceitas da própria página do Habblaud (mesmo endereço e porta) ou de um nome em
+  `HABBLAUD_ALLOWED_HOSTS`; outras portas locais, só no modo de desenvolvimento.
 - **Terminal só local:** a conversa completa das sessões (e o histórico das sessões encerradas, com os
   títulos) só sai do servidor com o Habblaud acessível apenas pelo próprio computador (`HABBLAUD_HOST` local no Node;
   `HABBLAUD_BIND` local no Docker) — não há como
@@ -1084,7 +1086,7 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   de 7 dias. `HABBLAUD_TIMELINE=0` desliga a gravação.
 - **Responder pelo escritório, só local:** aprovar ou recusar age sobre as sessões, então segue a mesma trava do
   terminal (bind local, `Host` local, nada de proxies ou túneis) e só existe com o hook de permissão (o do plugin
-  `habblaud-permissoes` ou o do jeito antigo) instalado por você. As respostas exigem JSON e origem local (um site
+  `habblaud-permissoes` ou o do jeito antigo) instalado por você. As respostas exigem JSON e a origem do próprio Habblaud (um site
   aberto no navegador não consegue mandá-las), o hook só fala com `127.0.0.1` e, na dúvida — Habblaud fora do ar,
   erro, tempo esgotado —, sai sem decidir: vale o terminal. O comando completo ou o diff só saem do servidor para
   quem abriu a página pelo próprio computador. "Sempre permitir" só aplica uma regra que o próprio Claude Code sugeriu
@@ -1093,7 +1095,7 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   (`npm run mod:install -- --sem-permissoes`).
   Exceção: o [celular com login](#celular-com-login-e-https-aprovando-pedidos) também responde (é o padrão dele) e vê o mesmo comando ou diff.
 - **Mandar mensagens, só local — e com um aviso:** a mensagem entra na sessão como se você a tivesse digitado, então
-  vale o que o agente pode fazer com um pedido seu. Segue a mesma trava (bind local, `Host` local, JSON e origem local,
+  vale o que o agente pode fazer com um pedido seu. Segue a mesma trava (bind local, `Host` local, JSON e a origem do próprio Habblaud,
   então um site aberto no navegador não consegue mandar), mas **qualquer programa desta máquina** que fale com
   `http://localhost:4747` — inclusive um agente rodando um comando — consegue deixar uma mensagem para outra sessão
   que tenha o plugin. Se isso não serve para você (computador compartilhado, agentes rodando sem supervisão), não
@@ -1103,7 +1105,7 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
 - **Terminal interativo, opt-in — e com um aviso:** com `HABBLAUD_PTY=1`, o escritório abre o Claude Code em
   qualquer pasta, digita nele (inclusive `!comando`, que roda no shell) e encerra ou assume sessões abertas noutros
   terminais. Segue a mesma trava do terminal (bind local, `Host` local, nada de proxies ou túneis) e cada pedido
-  precisa vir do próprio computador, com origem local (um site aberto no navegador não consegue mandar). Mesmo assim,
+  precisa vir do próprio computador, com a origem do próprio Habblaud (um site aberto no navegador não consegue mandar). Mesmo assim,
   **qualquer programa desta máquina** que fale com `http://localhost:4747` — inclusive um agente rodando um comando —
   ganha esse poder. Antes de encerrar um processo de fora, o Habblaud confere no registro de sessões e no sistema que
   aquele PID ainda é aquele Claude Code (mesmo início e executável). Em computadores compartilhados ou com agentes
@@ -1122,7 +1124,7 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   Code tem em `<conta>/projects`), da pasta temporária e dos anexos.
 - **Editor de personagem, só local:** salvar ou voltar ao sorteio muda o escritório e grava em `names.json`, então
   segue a mesma trava do terminal (bind local, `Host` local, nada de proxies ou túneis): sem ela, o lápis não aparece
-  e o servidor responde `403`. As mudanças exigem JSON e origem local. `HABBLAUD_TERMINAL=0` desliga junto.
+  e o servidor responde `403`. As mudanças exigem JSON e a origem do próprio Habblaud. `HABBLAUD_TERMINAL=0` desliga junto.
 - **Estatísticas do Meu dia:** só números agregados (tempo por status, contagens, tokens, custo) com nomes de projeto,
   conta e agente, guardados em `HABBLAUD_DATA_DIR/stats/` por 30 dias — nada da conversa.
 - **Codex:** o Habblaud lê só as conversas (`sessions/`, `archived_sessions/`) e as travas das sessões abertas
