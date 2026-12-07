@@ -12,6 +12,8 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
 ### Security
 
 - **Changes are accepted only from Habblaud's own page.** A page served on another port of this computer can no longer
@@ -698,7 +700,8 @@ First published version.
   Subagents arrive, work and deliver to the main agent. It shows the two accounts, with the 5-hour and weekly usage of
   each one (statusline tap), plus an activity feed, notices and demo mode. Runs on Node or on local Docker.
 
-[Unreleased]: https://github.com/HoneyBearTech/habblaud/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HoneyBearTech/habblaud/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/HoneyBearTech/habblaud/releases/tag/v0.1.1
 [0.1.0]: https://github.com/HoneyBearTech/habblaud/releases/tag/v0.1.0
 [1.0.3]: https://github.com/marmottajr/habblaud/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/marmottajr/habblaud/compare/v1.0.1...v1.0.2

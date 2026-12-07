@@ -1,5 +1,13 @@
 # Decisions log
 
+## 2026-12-07: Release 0.1.1 ([PR #30](https://github.com/HoneyBearTech/habblaud/pull/30))
+
+**Patch number.** Everything since 0.1.0 is security fixes and bug fixes (#25 to #29), so the last number goes up. The original project never used 0.1.1, so no old changelog link clashes.
+
+**Notes kept as written.** The release notes are the Unreleased entries, unchanged. Two sentences mention limits that remain (one sign-in brake per Docker setup; hiding looks at the first 16 KiB of a text); kept because they help people running Habblaud.
+
+**Rejected.** Removing the agent tool names from the notes and the plan: Habblaud's docs, changelog and release notes may name the tools it shows (the owner's decision). **Noted:** if the release script fails after pushing the tag, the manual finish passes the 0.1.1 notes with `--notes-file`.
+
 ## 2026-12-07: Secret key between Habblaud and the Codex hook ([PR #29](https://github.com/HoneyBearTech/habblaud/pull/29))
 
 **Following the original project, adapted.** Its key, one-time numbers and signed answers were ported by hand (the fork's files differ). Stricter than upstream: in Docker every call needs the proof, even one from inside the container; the key is loaded or created only when Codex is on; an owned key whose mode was wrong is repaired before reading.
