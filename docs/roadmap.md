@@ -10,7 +10,24 @@
 
 - **Antigravity usage bars** (2026-12-03, [PR #19](https://github.com/HoneyBearTech/habblaud/pull/19)): an opt-in host helper (`npm run antigravity-usage:install`, a launchd job on macOS or a systemd timer on Linux) saves only the numbers from `agy usage --json` to the usage folder every 5 minutes. The Antigravity card shows 5h and Week bars for the model group closest to each limit, both groups on hover, and greys out numbers older than 30 minutes. No new Docker mount.
 
+- **First release of this fork, 0.1.0** (2026-12-07, [PR #24](https://github.com/HoneyBearTech/habblaud/pull/24)): the new-version check, the project's links and the plugins point at HoneyBearTech/habblaud instead of the original project; version 0.1.0; release notes are never taken from the original project's history; the update pop-up remembers the repository as well as the number. Published as `v0.1.0` with `npm run release` after merge.
+
 ## Open
+
+- **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
+  1. Local request checks: Origin must match the port (upstream `c7eb086`), Host port range (`d4c6c12`), and an unreadable ended-sessions list fails closed (`ca64437`).
+  2. Cache fixes: delivery cache byte count (`8a8ed0d`) and sprite cache eviction (`ebd37ae`, `efcc278`).
+  3. Remote login brake per client address instead of one shared lockout (`4dac45a`).
+  4. Mask secrets before cutting text (`1e070c6`, `cf4f16e`, `973a3b7`, and the matching rollout-reader commits). Its tests name the agent tools, so it waits for the edit guard's Habblaud exception.
+  5. Hook proof key for hook events that don't arrive on loopback (`438f4c8`, `1b12ce9`, `2842cdc`, `fc38249`). Same wait.
+  - Maybe later: web push, plain-language permission cards, replying from the office, Windows and WSL support, the service installer, drawing performance work.
+  - Skip: the original project's new agent sources (they clash with this fork's own) and its Windows CI leg (workflows aren't changed by jobs).
+  - Almost every change needs adapting by hand: this fork translated the texts and comments to English, so 212 files differ on both sides.
+- **Release follow-ups:**
+  - When this fork reaches a number the original project also used (0.2.0 to 1.0.3), its new link ref at the bottom of `CHANGELOG.md` must replace the original's.
+  - `npm run release` pushes the tag before creating the release; if creating it fails, finish by hand with `gh release create <tag> --verify-tag`.
+  - Not yet known whether the Habblaud World server accepts version 0.1.0.
+- **Flaky test:** `server/sources/tail.test.ts` "detects a replaced file (rotation) even when larger" fails often, on `main` too.
 
 - **Antigravity follow-ups:**
   - Usage helper on Linux: the systemd timer and `agy` finding its sign-in from a background job are covered by tests but not yet tried on a real Linux host.

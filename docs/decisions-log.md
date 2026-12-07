@@ -1,5 +1,20 @@
 # Decisions log
 
+## 2026-12-07: First release of this fork, 0.1.0 ([PR #24](https://github.com/HoneyBearTech/habblaud/pull/24))
+
+**Why deployed copies said "New version".** The check asks GitHub for the latest release of the repository in `package.json`'s `repository` field, which still named the original project (it published 1.0.4 to 1.0.7 in early December). Pointing the field at this fork fixes it; a result saved for another repository is already thrown away on start-up. Rejected: turning the check off (it's useful once this fork publishes releases).
+
+**Numbering restarts at 0.1.0** (owner's choice: this fork's own releases). The plugins and marketplace follow, since a test and the plugin installer require the same number as the app. The original project's changelog sections stay as history below a marker line, and the release script ignores everything from that marker on, so a future 0.2.0 can never publish the original's 0.2.0 notes. Rejected: 1.1.0 (would have kept counting on from the original project's numbers).
+
+**Release notes may name the agent tools the app shows.** They are the product's subject, and the changelog section becomes both the GitHub release notes and the in-app "See what changed" text; the owner allowed this for this repo's code, docs, changelog and release notes on 2026-12-07. Commits and PR text stay anonymous.
+
+**Issues are off on this fork**, so the contributing guide now asks for bugs, ideas and questions in a (draft) pull request instead of linking an issues page.
+
+**Review findings.**
+- Fixed: the guide pointed at the disabled issue tracker; old 0.x headings could be picked as a future release's notes; the update pop-up remembered only the number, so the original project's 1.0.7 would have hidden this fork's own 1.0.7 later. From plan review: the plugins' versions, the three translated READMEs, and a check that could only run on `main`.
+- *Rejected (pre-existing, recovery is simple):* `npm run release` pushes the tag before creating the release, so a failed creation leaves a tag without a release; finish with `gh release create <tag> --verify-tag`.
+- *Noted:* the `tail.test.ts` rotation test is flaky on `main` too; installed plugins at 1.0.3 may need `npm run mod:uninstall` then `mod:install` if the plugin manager won't go down to 0.1.0.
+
 ## 2026-12-03: Antigravity usage bars ([PR #19](https://github.com/HoneyBearTech/habblaud/pull/19))
 
 **A host helper fetches the numbers; Habblaud only reads a file.** `agy usage --json` (version 1.5.22 and later) needs the user's sign-in and the network, and Habblaud must stay read-only with no network calls or credentials. So an opt-in helper on the host runs it every 5 minutes and writes `antigravity-usage.json` to the usage folder, the same way the existing usage bars get their numbers. Docker already mounts that folder, so nothing new is mounted. Rejected: the server or container running `agy` (sign-in and network inside Habblaud); triggering it from another tool's hooks (bars would freeze whenever no session is open); a README-only cron line (no install, status or uninstall, and failures go unseen).
