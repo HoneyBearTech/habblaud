@@ -26,6 +26,7 @@ import {
   hostTimeZone,
   isDockerDesktop,
   isPrivateGroup,
+  localAccountsOnly,
   keyNeedsGroup,
   parseArgs,
   isStrictlyInside,
@@ -571,6 +572,34 @@ describe('docker-up: the local key of the Codex hook', () => {
     expect(isPrivateGroup(2000, 1001, GROUP, PASSWD)).toBe(false);
     expect(isPrivateGroup(1001, 1001, '', '')).toBe(false);
     expect(isPrivateGroup(1001, 1001, 'someone:x:1001:\r\n', 'someone:x:1001:1001::/home/someone:/bin/bash\r\n')).toBe(true);
+  });
+
+  it('isPrivateGroup: every row of a split group counts, and every user with it as primary group', () => {
+    // The same GID over two rows: the second one lists another member.
+    const split = 'mine:x:1001:someone\nmine:x:1001:third\n';
+    expect(isPrivateGroup(1001, 1001, split, PASSWD)).toBe(false);
+    expect(isPrivateGroup(1001, 1001, 'mine:x:1001:someone\nmine:x:1001:\n', PASSWD)).toBe(true);
+    // Another user with the same primary GID, listed after the first match.
+    const twoPrimaries = `${PASSWD}late:x:1005:1001::/home/late:/bin/sh\n`;
+    expect(isPrivateGroup(1001, 1001, GROUP, twoPrimaries)).toBe(false);
+    // NIS lines in compat mode: the local files don't tell everything.
+    expect(isPrivateGroup(1001, 1001, `${GROUP}+:::\n`, PASSWD)).toBe(false);
+    expect(isPrivateGroup(1001, 1001, GROUP, `${PASSWD}+::::::\n`)).toBe(false);
+    // A GID field that isn't a number never matches.
+    expect(isPrivateGroup(1001, 1001, 'mine:x: :\n', PASSWD)).toBe(false);
+  });
+
+  it('isPrivateGroup with nsswitch.conf: only files, compat and systemd let the local files decide', () => {
+    for (const ok of ['', 'passwd: files\ngroup: files\n', 'passwd:   files systemd\ngroup: compat [NOTFOUND=return] files\n', '# group: sss\nhosts: files dns\n']) {
+      expect(localAccountsOnly(ok), JSON.stringify(ok)).toBe(true);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, ok)).toBe(true);
+    }
+    for (const bad of ['passwd: files sss\ngroup: files sss\n', 'passwd: files\ngroup: files ldap\n', 'group: files winbind\n', 'passwd: compat nis\n', 'passwd: files [SUCCESS=return] altfiles\n']) {
+      expect(localAccountsOnly(bad), JSON.stringify(bad)).toBe(false);
+      expect(isPrivateGroup(1001, 1001, GROUP, PASSWD, bad)).toBe(false);
+      // hookKeyAccess keeps 0600 with the warning.
+      expect(hookKeyAccess({ platform: 'linux', uid: 1001, gid: 1001, dockerDesktop: false, groupDb: GROUP, passwdDb: PASSWD, nsswitch: bad })).toMatchObject({ mode: 0o600, warning: expect.stringMatching(/can't be told from the local files/) });
+    }
   });
 
   it('hookKeyAccess: 0640 with group_add only on Linux without Docker Desktop, another uid and a private group; otherwise 0600, with a warning when the container needs the group', () => {

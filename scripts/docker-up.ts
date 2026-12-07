@@ -504,26 +504,52 @@ export function keyNeedsGroup(platform: NodeJS.Platform, hostUid: number | undef
 }
 
 /**
- * Is the group `gid` the user `uid`'s alone (a private group), by the texts of /etc/group and /etc/passwd? No other
- * member listed and no other user with it as primary group. Only then may the hook key be 0640. A group or user
- * missing from the files (LDAP, an unreadable file): when in doubt, no.
+ * Do the passwd and group lookups come only from local files, by the text of /etc/nsswitch.conf? Only the sources
+ * `files`, `compat` and `systemd` count (the `[...]` actions are ignored); anything else (sss, ldap, winbind, nis...)
+ * means the local files don't tell every member. No file, or no line for them: the system's default, the files.
  */
-export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string): boolean {
-  const rows = (db: string) => db.split(/\r?\n/).map((l) => l.split(':'));
-  const users = rows(passwdDb).filter((f) => f.length >= 4);
-  const me = users.find((f) => Number(f[2]) === uid)?.[0];
-  const group = rows(groupDb).find((f) => f.length >= 3 && f[2] !== '' && Number(f[2]) === gid);
-  if (!me || !group) return false;
-  const members = (group[3] ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+export function localAccountsOnly(nsswitch: string): boolean {
+  for (const raw of nsswitch.split(/\r?\n/)) {
+    const m = /^\s*(passwd|group)\s*:(.*)$/.exec(raw.replace(/#.*/, ''));
+    if (!m) continue;
+    const sources = m[2].replace(/\[[^\]]*\]/g, ' ').split(/\s+/).filter(Boolean);
+    if (sources.some((src) => !['files', 'compat', 'systemd'].includes(src))) return false;
+  }
+  return true;
+}
+
+/**
+ * Is the group `gid` the user `uid`'s alone (a private group), by the texts of /etc/group and /etc/passwd? Every
+ * /etc/group row with that GID (a group may be split over several rows) lists no member but the user, and no other
+ * /etc/passwd user has it as primary group. Only then may the hook key be 0640. When membership can't be told from the
+ * local files, no: a group or user missing from them (an unreadable file), NIS `+`/`-` lines, or nsswitch.conf listing
+ * another source for passwd or group (localAccountsOnly).
+ */
+export function isPrivateGroup(gid: number, uid: number, groupDb: string, passwdDb: string, nsswitch = ''): boolean {
+  if (!localAccountsOnly(nsswitch)) return false;
+  const rows = (db: string) =>
+    db
+      .split(/\r?\n/)
+      .filter((l) => l.trim() && !l.trimStart().startsWith('#'))
+      .map((l) => l.split(':'));
+  const passwd = rows(passwdDb);
+  const group = rows(groupDb);
+  if ([...passwd, ...group].some((f) => /^[+-]/.test(f[0]))) return false;
+  const id = (v: string | undefined) => (v !== undefined && /^\d+$/.test(v.trim()) ? Number(v) : undefined);
+  const users = passwd.filter((f) => f.length >= 4);
+  const me = users.find((f) => id(f[2]) === uid)?.[0];
+  const groups = group.filter((f) => f.length >= 3 && id(f[2]) === gid);
+  if (!me || !groups.length) return false;
+  const members = groups.flatMap((g) => (g[3] ?? '').split(',').map((m) => m.trim()).filter(Boolean));
   if (members.some((m) => m !== me)) return false;
-  return !users.some((f) => f[3] !== '' && Number(f[3]) === gid && Number(f[2]) !== uid);
+  return !users.some((f) => id(f[3]) === gid && id(f[2]) !== uid);
 }
 
 /**
  * How the hook key is lent to the container: `mode` of the key on the host and, when the container reads it through
- * its group, `groupAdd` (that group, for group_add). `gid` = the key's group (or, before it exists, your primary
- * group). `warning`: the container needs the group and the group isn't yours alone, so the key stays 0600 and the
- * container can't read it.
+ * its group, `groupAdd` (that group, for group_add). `gid` = the group the key file really has. `nsswitch`: the text
+ * of /etc/nsswitch.conf. `warning`: the container needs the group and the group isn't yours alone (or that can't be
+ * told from the local files), so the key stays 0600 and the container can't read it.
  */
 export function hookKeyAccess(o: {
   platform: NodeJS.Platform;
@@ -532,13 +558,14 @@ export function hookKeyAccess(o: {
   dockerDesktop: boolean;
   groupDb: string;
   passwdDb: string;
+  nsswitch?: string;
 }): { mode: number; groupAdd?: number; warning?: string } {
   if (!keyNeedsGroup(o.platform, o.uid, o.dockerDesktop)) return { mode: 0o600 };
-  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb)) return { mode: 0o640, groupAdd: o.gid };
+  if (o.uid !== undefined && o.gid !== undefined && isPrivateGroup(o.gid, o.uid, o.groupDb, o.passwdDb, o.nsswitch)) return { mode: 0o640, groupAdd: o.gid };
   return {
     mode: 0o600,
     warning: tr(
-      "the Codex hook key's group isn't yours alone, so the key stays readable only by you (0600) and the container's user (uid {0}) can't read it: Codex hook events and approvals will be refused in the container. Run docker:up as a user with uid {0}, or with a primary group of your own.",
+      "the Codex hook key's group isn't yours alone (or that can't be told from the local files), so the key stays readable only by you (0600) and the container's user (uid {0}) can't read it: Codex hook events and approvals will be refused in the container. Run docker:up as a user with uid {0}, or with a primary group of your own.",
       [CONTAINER_UID],
     ),
   };
@@ -802,7 +829,7 @@ function keyGid(file: string): number | undefined {
 function ensureHookKey(dockerDesktop: boolean): { file?: string; gid?: number } {
   const file = join(STATE_DIR, HOOK_KEY_FILE);
   const access = (gid: number | undefined) =>
-    hookKeyAccess({ platform: process.platform, uid: process.getuid?.(), gid, dockerDesktop, groupDb: readText('/etc/group'), passwdDb: readText('/etc/passwd') });
+    hookKeyAccess({ platform: process.platform, uid: process.getuid?.(), gid, dockerDesktop, groupDb: readText('/etc/group'), passwdDb: readText('/etc/passwd'), nsswitch: readText('/etc/nsswitch.conf') });
   // The key's group, or, before it exists, the primary group it will be born with.
   let plan = access(keyGid(file) ?? process.getgid?.());
   const r = readHookKey(STATE_DIR, { create: true, mode: plan.mode });
