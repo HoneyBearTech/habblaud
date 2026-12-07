@@ -472,6 +472,28 @@ describe("Codex hook.mjs: the server's proof (the hook's local key)", () => {
     expect(fake.hits).toEqual(cases.map(() => ({ route: 'event', nonce: undefined, proof: undefined })));
   });
 
+  it("a server that redirects (to a server that would sign and approve): the redirect isn't followed, nothing reaches the target and nothing is decided", async () => {
+    fake = await fakeHabblaud('right');
+    const target = fake.port;
+    const redirects: string[] = [];
+    const redirector = http.createServer((req, res) => {
+      redirects.push(req.url ?? '');
+      req.resume();
+      req.on('end', () => res.writeHead(307, { Location: `http://127.0.0.1:${target}${req.url}` }).end());
+    });
+    await new Promise<void>((ok) => redirector.listen(0, '127.0.0.1', ok));
+    try {
+      const port = (redirector.address() as AddressInfo).port;
+      expect(await hook.run(env(port), JSON.stringify(permission()))).toBeUndefined();
+      expect(await hook.run(env(port), JSON.stringify(codexEvent('UserPromptSubmit', { prompt: 'hi' })))).toBeUndefined();
+    } finally {
+      redirector.closeAllConnections();
+      await new Promise<void>((ok) => redirector.close(() => ok()));
+    }
+    expect(redirects).toEqual(['/api/codex/events', '/api/codex/events']);
+    expect(fake.hits).toEqual([]);
+  });
+
   it("the real server without the hook's key (key changed or unreadable there): the event comes back without proof and nothing is registered or decided", async () => {
     srv = await servePermissions({ codex: true, codexLive: live });
     expect(await hook.run(env(srv.port), JSON.stringify(permission()))).toBeUndefined();

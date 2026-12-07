@@ -250,6 +250,8 @@ async function call(base, method, path, body, timeoutMs, key) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      // Only Habblaud's own answer counts: a redirect (to another port or address) is an error, never followed.
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
