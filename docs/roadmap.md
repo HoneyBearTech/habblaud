@@ -22,6 +22,8 @@
 
 - **Secret key between Habblaud and the Codex hook** (2026-12-07, [PR #29](https://github.com/HoneyBearTech/habblaud/pull/29)): a 32-byte key in `~/.habblaud/codex-hook.key`, readable only by your account (in one Linux Docker setup, also your private group); the Codex hook and Habblaud sign every call and answer with it, so a program holding Habblaud's port can't approve Codex commands and, in Docker, nobody on the network can post Codex events or approval requests. `docker:up` lends only the key file to the container, read-only. From the original project's `4e482e4`, `438f4c8`, `1b12ce9`, `2842cdc`, `2d58137` and `fc38249`, with stricter checks from review.
 
+- **Release 0.1.1** (2026-12-07, [PR #30](https://github.com/HoneyBearTech/habblaud/pull/30)): the five fixes above (#25 to #29) published as `v0.1.1`; version 0.1.1 in the app, lockfile, plugin catalogue and plugins. Published with `npm run release` after merge.
+
 ## Open
 
 - **Changes worth bringing over from the original project** (review of 2026-12-07; one PR each, in this order):
@@ -35,7 +37,7 @@
   - Almost every change needs adapting by hand: this fork translated the texts and comments to English, so 212 files differ on both sides.
 - **Release follow-ups:**
   - When this fork reaches a number the original project also used (0.2.0 to 1.0.3), its new link ref at the bottom of `CHANGELOG.md` must replace the original's.
-  - `npm run release` pushes the tag before creating the release; if creating it fails, finish by hand with `gh release create <tag> --verify-tag`.
+  - `npm run release` pushes the tag before creating the release; if creating it fails, finish by hand with `gh release create <tag> --verify-tag --title "Habblaud <tag>" --notes-file <that version's notes>` (from `npm run release -- --dry-run`).
   - Not yet known whether the Habblaud World server accepts version 0.1.0.
 - **Local request checks, left open:**
   - A malformed entry in the signed-out list stops loading, so valid entries listed after it are dropped when the file is rewritten. The cut-off covers them unless the clock was also moved backwards. Fix: keep reading the valid entries before saving.
