@@ -118,12 +118,13 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic)$/i;
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   // Private key blocks (PEM).
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, tr('[private key]')],
-  // Headers with credentials: Authorization, Cookie, X-Api-Key... The value stays on the header's line (a comment
-  // ending in "Authorization:" doesn't swallow the next line) and starts at its first non-blank character (no
-  // backtracking over a long run of blanks).
-  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)([ \t]*:[ \t]*)(?!\*\*\*[)\]}"'”’»]*(?:\s|['"]|$))[^\s'"][^'"\n]*/gi, '$1$2***'],
+  // Separators of a name and its value: any blank but a line break, so a value is never taken from the next line (a
+  // comment ending in "token:" or "--token" doesn't swallow the command below it).
+  // Headers with credentials: Authorization, Cookie, X-Api-Key... The value stays on the header's line and starts at
+  // its first non-blank character (no backtracking over a long run of blanks).
+  [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|private-token)([^\S\r\n]*:[^\S\r\n]*)(?!\*\*\*[)\]}"'”’»]*(?:\s|['"]|$))[^\s'"][^'"\n]*/gi, '$1$2***'],
   // Loose Bearer/Basic/Token <valor>.
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 ***'],
+  [/\b(Bearer|Basic)[^\S\r\n]+[A-Za-z0-9._~+/=-]{6,}/g, '$1 ***'],
   // URL with user:password. The scheme is tried only from the start of a run of scheme characters (leading digits and
   // marks skipped): trying it again at every dot or dash inside a long run was quadratic.
   [/((?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s:@/'"]+:)[^\s@/'"]+@/gi, '$1***@'],
@@ -132,14 +133,14 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(\bhttps?:\/\/(?:discordapp|discord)\.com\/api\/webhooks\/)\d+\/[A-Za-z0-9_-]+/gi, '$1***'],
   [/(\bhttps?:\/\/api\.telegram\.org\/bot)\d+:[A-Za-z0-9_-]+/gi, '$1***'],
   // curl -u usuario:senha / --user usuario:senha.
-  [/((?:^|\s)(?:-u|--user)\s+['"]?[^\s:'"]+:)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+/g, '$1***'],
+  [/((?:^|\s)(?:-u|--user)[^\S\r\n]+['"]?[^\s:'"]+:)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+/g, '$1***'],
   // --token X, --password=X, --api-key X...
-  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:\s+|=))(['"]?)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
+  [/((?:^|\s)--?(?:token|password|passwd|pass|secret|api-key|apikey|access-token|auth-token)(?:[^\S\r\n]+|=))(['"]?)(?!\*\*\*[)\]}"'”’»]*(?:[\s'"]|$))[^\s'"]+\2/gi, '$1$2***$2'],
   // NOME_SENSIVEL=valor / "password": "valor" (GITHUB_TOKEN, DB_PASSWORD, client_secret, api_key...). The name is
   // tried only from the start of a run of name characters: trying it again at every dot or dash inside a long run was
   // quadratic.
   [
-    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?\s*[=:]\s*)(["']?)(?!\*\*\*[)\]}"'”’»]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
+    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|_key|credentials?))(["']?[^\S\r\n]*[=:][^\S\r\n]*)(["']?)(?!\*\*\*[)\]}"'”’»]*(?:[\s"'&;|,}]|$))([^\s"'&;|,}]+)\3/gi,
     '$1$2$3***$3',
   ],
   // Keys with a known prefix.

@@ -215,6 +215,24 @@ describe('masked secrets', () => {
     expect(maskSecrets('Authorization: Bearer abcdef123456\nnext line')).toBe('Authorization: ***\nnext line');
   });
 
+  it('a name, flag or scheme at the end of a line does not take its value from the next line', () => {
+    expect(describeCommand('# set the token:\nterraform plan').text).toBe('Working in the cloud (terraform)');
+    expect(describeCommand('# then pass --token\nterraform plan').text).toBe('Working in the cloud (terraform)');
+    expect(describeCommand('# auth uses Bearer\nterraform plan').text).toBe('Working in the cloud (terraform)');
+    expect(describeCommand('# api_key=\nnpm test').text).toBe('Running tests');
+    expect(describeCommand('# login with -u admin:\nnpm test').text).toBe('Running tests');
+    // On the same line they still mask.
+    expect(describeCommand('terraform plan --token abc123def').detail).toBe('terraform plan --token ***');
+    expect(describeCommand('API_TOKEN: abc123def terraform plan').detail).toBe('API_TOKEN: *** terraform plan');
+    expect(describeCommand('curl -H "x: Bearer abc123def" https://api.example.com').detail).toBe('curl -H "x: Bearer ***" https://api.example.com');
+    expect(maskSecrets('token =\tabc')).toBe('token =\t***');
+  });
+
+  it('a header with a non-breaking space before its value is masked', () => {
+    expect(maskSecrets('Cookie:\u00a0session=abc')).toBe('Cookie:\u00a0***');
+    expect(maskSecrets('Cookie\u00a0:\u00a0session=abc')).toBe('Cookie\u00a0:\u00a0***');
+  });
+
   it('a header followed by a long run of blanks is masked quickly', () => {
     const start = performance.now();
     expect(maskSecrets(`Authorization:${' \t'.repeat(8_000)}***`)).toBe(`Authorization:${' \t'.repeat(8_000)}***`);
