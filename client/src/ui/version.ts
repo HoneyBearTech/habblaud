@@ -105,12 +105,15 @@ export class UpdateToaster implements UiComponent {
   render(): void {
     if (this.ctx.store.connection !== 'open') return;
     const s = versionInfo(this.ctx.store.liveSnapshot)?.updates;
-    if (!s?.available || !s.latest || this.shown === s.latest) return;
-    this.shown = s.latest;
+    if (!s?.available || !s.latest) return;
+    // The repository is part of it: the same number from another repository is another release.
+    const seen = s.repo ? `${s.repo}@${s.latest}` : s.latest;
+    if (this.shown === seen) return;
+    this.shown = seen;
     const storage = safeLocalStorage();
     try {
-      if (storage?.getItem(UPDATE_SEEN_KEY) === s.latest) return;
-      storage?.setItem(UPDATE_SEEN_KEY, s.latest);
+      if (storage?.getItem(UPDATE_SEEN_KEY) === seen) return;
+      storage?.setItem(UPDATE_SEEN_KEY, seen);
     } catch {
       // No storage: notifies once per open page.
     }

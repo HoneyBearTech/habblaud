@@ -1,14 +1,18 @@
 # What's new
 
 What went into each version of Habblaud. Each version has its section here, and its text becomes the notes of the
-[GitHub release](https://github.com/marmottajr/habblaud/releases) (`npm run release`), which Habblaud opens in
+[GitHub release](https://github.com/HoneyBearTech/habblaud/releases) (`npm run release`), which Habblaud opens in
 **Settings › About › See what changed**.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the numbers follow [semantic
 versioning](https://semver.org/): a fix bumps the last number (0.2.**1**), a new feature bumps the middle one
 (0.**3**.0).
 
+This fork's own releases start at 0.1.0; the sections below 0.1.0 are the original project's history.
+
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-07
 
 ### Added
 
@@ -62,6 +66,11 @@ versioning](https://semver.org/): a fix bumps the last number (0.2.**1**), a new
 - **Renovate merges dependency updates by itself.** Once every check on its pull request has passed, and three days
   after a new version's release, Renovate squash-merges the update, majors included. Node.js and `@types/node`
   majors stay manual, as Dependabot's settings had them; `.github/dependabot.yml` is gone.
+
+- **This fork's own releases.** The new-version check and the project's links (README, contributing guide, plugins)
+  now point at this fork, HoneyBearTech/habblaud, whose own releases start at 0.1.0.
+
+<!-- original-project-history: the sections below are the original project's releases; release notes are never taken from them. -->
 
 ## [1.0.3] - 2026-10-16
 
@@ -647,7 +656,8 @@ First published version.
   Subagents arrive, work and deliver to the main agent. It shows the two accounts, with the 5-hour and weekly usage of
   each one (statusline tap), plus an activity feed, notices and demo mode. Runs on Node or on local Docker.
 
-[Unreleased]: https://github.com/marmottajr/habblaud/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/HoneyBearTech/habblaud/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/HoneyBearTech/habblaud/releases/tag/v0.1.0
 [1.0.3]: https://github.com/marmottajr/habblaud/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/marmottajr/habblaud/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/marmottajr/habblaud/compare/v1.0.0...v1.0.1

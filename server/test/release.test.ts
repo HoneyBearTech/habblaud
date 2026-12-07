@@ -41,6 +41,23 @@ describe('changelogSection', () => {
   });
 });
 
+describe('changelogSection and the original project\'s history', () => {
+  const marker = "<!-- original-project-history: the sections below are the original project's releases; release notes are never taken from them. -->";
+  const marked = SAMPLE.replace('## [0.2.0]', `${marker}\n\n## [0.2.0]`);
+
+  it('a version that only appears below the marker: undefined', () => {
+    expect(changelogSection(marked, '0.2.0')).toBeUndefined();
+  });
+
+  it('a version above the marker still works, without the marker line in its text', () => {
+    expect(changelogSection(marked, '0.3.0')).toBe('### Added\n\n- New thing.');
+  });
+
+  it('without a marker, every section counts', () => {
+    expect(changelogSection(SAMPLE, '0.2.0')).toBe('- First.');
+  });
+});
+
 describe('unwrapMarkdown', () => {
   it('joins the lines of the same item or paragraph', () => {
     const md = ['First version', 'published.', '', '### Added', '', '- **A:** a sentence', '  that continues.', '- B', '  1. sub', '     continues'].join('\n');

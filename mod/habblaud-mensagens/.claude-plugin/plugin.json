@@ -1,11 +1,11 @@
 {
   "name": "habblaud-mensagens",
   "displayName": "Habblaud: messages from the office",
-  "version": "1.0.3",
+  "version": "0.1.0",
   "description": "Brings to the Claude Code session the messages you type in Habblaud (agent panel or terminal), as if you had typed them in the terminal.",
   "author": { "name": "Márcio Junior", "url": "https://github.com/marmottajr" },
-  "homepage": "https://github.com/marmottajr/habblaud#readme",
-  "repository": "https://github.com/marmottajr/habblaud",
+  "homepage": "https://github.com/HoneyBearTech/habblaud#readme",
+  "repository": "https://github.com/HoneyBearTech/habblaud",
   "license": "MIT",
   "keywords": ["habblaud", "office", "messages", "prompt"]
 }

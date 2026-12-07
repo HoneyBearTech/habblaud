@@ -1,11 +1,11 @@
 {
   "name": "habblaud-permissoes",
   "displayName": "Habblaud: permissions from the office",
-  "version": "1.0.3",
+  "version": "0.1.0",
   "description": "PermissionRequest hook that lets you approve or deny Claude Code's permission requests from Habblaud and answer the AskUserQuestion questions; the dialog stays in the terminal and whichever answer you give first counts.",
   "author": { "name": "Márcio Junior", "url": "https://github.com/marmottajr" },
-  "homepage": "https://github.com/marmottajr/habblaud#readme",
-  "repository": "https://github.com/marmottajr/habblaud",
+  "homepage": "https://github.com/HoneyBearTech/habblaud#readme",
+  "repository": "https://github.com/HoneyBearTech/habblaud",
   "license": "MIT",
   "keywords": ["habblaud", "permissions", "hooks"]
 }

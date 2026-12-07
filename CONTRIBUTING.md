@@ -4,8 +4,8 @@ Thank you for wanting to contribute to Habblaud! Bug reports, ideas and improvem
 
 ## Before you start
 
-- For bugs and ideas, search the [issues](https://github.com/marmottajr/habblaud/issues) to see if the topic has already been filed.
-- For larger changes or ones that alter Habblaud's behavior, open an issue to discuss the proposal before implementing.
+- For bugs and ideas, open a pull request that describes the problem or the proposal (a draft is fine).
+- For larger changes or ones that alter Habblaud's behavior, discuss the proposal in a draft pull request before implementing.
 - Prefer small, focused changes. If the change alters what appears or happens in the office, describe that behavior in the pull request.
 
 ## Set up the environment
@@ -62,4 +62,4 @@ Use the path of the changed plugin (`mod/habblaud-permissoes` or `mod/habblaud-m
   [`shared/world/README.md`](shared/world/README.md) first.
 - Do not include personal data, credentials or private session content in screenshots, examples or logs.
 
-If something is not clear, ask in the related issue before going in a direction that could change the project's behavior.
+If something is not clear, ask in your draft pull request before going in a direction that could change the project's behavior.
