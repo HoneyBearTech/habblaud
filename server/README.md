@@ -354,7 +354,10 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
 - **Terminal and history** (`sources/codex/terminal.ts`, `history.ts`): the terminal parser is chosen per agent
   (`SourceSet.parserFor`).
 - **Hook events** (`POST /api/codex/events`, `codex/http.ts`; the hook is `mod/habblaud-codex/hook.mjs`): only with
-  a local `Host` and a connection over loopback (outside Docker). They go to the source's
+  a local `Host` and the hook's guard (`verifyHookCall`, checked before the body is read): outside Docker, a connection
+  over loopback, with or without the key's proof (an older hook still works); in Docker, every call needs the proof
+  (the hook always runs outside the container, so its calls arrive through Docker's network, from an address Habblaud
+  can't trust). Anything else is `403`; the phone-login port refuses the route as before. They go to the source's
   `CodexLive.applyHookEvent`: they match by account (by the `codexHome` folder) and `agent_id ?? session_id` (in
   Codex, `session_id` is the ROOT thread). SessionStart makes the agent appear, UserPromptSubmit/PreToolUse = working
   (with the current activity), PermissionRequest = waiting ("approve a command"), Stop = idle, SessionEnd closes.
@@ -362,7 +365,27 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
   `provider: 'codex'`, `account` and `codexHome`; no suggestions, no questions, no search in the transcript;
   `interrupt` or `suggestion` in a Codex request = 400. The hook waits up to `permissionTimeoutS` from
   `~/.habblaud/codex-hook.json` (default 25 s) and prints only `allow` or `deny` (+`message`). Codex only shows the
-  approval in the terminal after the hook finishes.
+  approval in the terminal after the hook finishes. The Codex hook's calls (registering with `provider: 'codex'` and
+  waiting for the requests it registered) follow the same guard as the events, and Habblaud signs every answer to
+  them, including the decision; the Claude Code permission hook is not affected.
+- **Hook key** (`codex/key.ts`): 32 random bytes in `~/.habblaud/codex-hook.key` (outside `CODEX_HOME`), mode 0600, in
+  a folder created with 0700. Only with Codex in the office: outside Docker the server creates it at start if it is
+  missing; in Docker, `docker:up` creates it on the host and mounts only that file, read-only, at
+  `/keys/codex-hook.key` (`HABBLAUD_CODEX_HOOK_KEY`); the server never creates or changes it there. A file of another
+  size is never overwritten: the log says to delete it. When the file is yours, its mode is put back to the one asked
+  for (also from an unreadable 0000) before it is read. Every hook call carries a one-time number
+  (`x-habblaud-nonce`, `<epoch ms>.<16 bytes hex>`) and `x-habblaud-proof` = HMAC-SHA256(key, `hook:<nonce>`); the
+  server accepts a number at most 60 s old or ahead, once (only numbers with a valid proof are remembered), and
+  answers with HMAC-SHA256(key, `server:<nonce>`). The hook acts on an answer (the event's, the `201` and the decision)
+  only with that proof; without a key, with a wrong one or with an unsigned answer it decides nothing and the approval
+  stays in the terminal. On Linux without Docker Desktop, when your uid isn't the container's `node` (1000),
+  `docker:up` makes the key 0640 and adds its group to the container (`group_add`), only if that group is private (no
+  other member in `/etc/group`, no other user with it as primary group in `/etc/passwd`); otherwise the key stays 0600
+  and `docker:up` warns. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
+  so the Docker copy can't read it after its next restart until `npm run docker:up` runs again.
+  Limit: Habblaud's proof covers only the one-time number, not the status or the body of the answer, so it doesn't
+  protect against a program on the port that forwards the hook's call to a second Habblaud with the same key (dev or
+  test runs with the same `HOME`).
 - **Messages** (`messages/*`, `messages/codex.ts`): for Codex agents, `codex queue --thread=<id> --message=<texto>`
   with `CODEX_HOME` = the account's folder (on the host). Outside Docker the server runs the command
   (`HABBLAUD_CODEX_BIN` or `codex` from the PATH); in Docker, the host helper (`npm run codex:bridge`) fetches from
@@ -665,6 +688,7 @@ copy).
 | `HABBLAUD_CODEX` | on | `0` turns off the Codex source |
 | `HABBLAUD_CODEX_DIRS` | — | Codex folders separated by commas; replaces the detection (`CODEX_HOME` and `~/.codex*`) |
 | `HABBLAUD_CODEX_BIN` | `codex` from the PATH | Codex binary for `codex queue` (Node mode and `npm run codex:bridge`) |
+| `HABBLAUD_CODEX_HOOK_KEY` | — | Docker only (set by `docker:up`): path of the mounted Codex hook key (`/keys/codex-hook.key`); outside Docker the key is `~/.habblaud/codex-hook.key` |
 | `HABBLAUD_COPILOT` | on | `0` turns off the Copilot CLI source |
 | `HABBLAUD_COPILOT_DIRS` | — | Copilot CLI folders separated by commas; replaces the detection (`COPILOT_HOME` or `~/.copilot`) |
 | `HABBLAUD_COPILOT_CREDIT_LIMIT` | — | Monthly Copilot AI-credit allowance (positive number, e.g. `1500`) for the usage bar of every Copilot account; `creditLimit` in `HABBLAUD_ACCOUNTS` overrides it per account |

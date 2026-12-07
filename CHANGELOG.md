@@ -35,6 +35,16 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
   approval cards. Some texts that were never hidden now are: task titles, session and subagent titles, Codex
   subagent names and roles, and the fallback "needs you" text. Hiding now looks at up to the first 16 KiB of a text,
   and two patterns that slowed down badly on long runs of dots and dashes were made fast.
+- **Codex approvals and events now need a shared secret key.** Before, while Habblaud was stopped, any other program
+  on this computer could take its port and answer "allow", approving a Codex command without you; and with Habblaud
+  in Docker on an open network address, anyone on the network could send fake Codex events (invent agents or end
+  sessions). Now Habblaud and the Codex hook share a secret key, `~/.habblaud/codex-hook.key`, readable only by you.
+  The hook signs every call and acts on an answer only if Habblaud signed it; otherwise the approval stays in the
+  terminal. In Docker, Codex events and approvals only count with the hook's signature. After updating, restart
+  Habblaud once (it creates the key at start; until then, Codex approvals stay in the terminal). In Docker, run
+  `npm run docker:up` again: it creates the key and lends only that file to the container, read-only. On Linux
+  without Docker Desktop, when your user id isn't the container's (1000), the key becomes readable by its group so the
+  container can read it, only if that group is yours alone; otherwise `docker:up` warns.
 
 ### Fixed
 

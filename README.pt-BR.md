@@ -1047,6 +1047,7 @@ Mais detalhes do servidor em [`server/README.md`](server/README.md).
 | `<conta>/sessions/` | `/claude/<conta>/sessions` (somente leitura) | Sessões abertas e seus status. |
 | `<conta>/projects/` | `/claude/<conta>/projects` (somente leitura) | Transcripts das sessões e dos subagentes. |
 | `~/.habblaud/usage/` | `/usage` (somente leitura) | Uso capturado pelo mod (ou pelo tap de statusline) e o `antigravity-usage.json` do [ajudante de uso do Antigravity](#uso-do-antigravity). |
+| `~/.habblaud/codex-hook.key` | `/keys/codex-hook.key` (somente leitura) | Só com o Codex: a chave do hook do Codex (o `docker:up` a cria se faltar). No container, toda chamada do hook do Codex chega pela rede do Docker e só vale com a prova dessa chave. No Linux sem o Docker Desktop, quando o seu uid não é o do usuário do container (1000), a chave fica legível pelo grupo dela (modo 0640) e o container entra nesse grupo, desde que o grupo seja só seu; senão a chave fica 0600 e o `docker:up` avisa. |
 | volume `habblaud-data` | `/data` | Dados do próprio Habblaud (nomes dos personagens, linha do tempo do timelapse e estatísticas do Meu dia). |
 | `~/.habblaud/remote-tls/server/` | `/remote-tls` (somente leitura) | Só depois do `npm run remote:setup`: o certificado e a chave do servidor do [celular com login](#celular-com-login-e-https-aprovando-pedidos) (nunca a chave da CA). |
 
@@ -1147,7 +1148,11 @@ das contas (letra, e-mail, organização) são lidos no host pelo `docker:up` e 
   `config.toml`, o ambiente do shell (`shell_snapshots/`), o histórico de prompts, os logs nem os bancos do Codex, e não
   mostra os ids da conta ChatGPT. O `npm run codex:install` só acrescenta grupos no `hooks.json` (com backup; os de
   outros apps ficam no mesmo lugar) e grava `~/.habblaud/codex-hook.json`; a aprovação dos hooks é sempre sua, em
-  `/hooks`. Os hooks só falam com `127.0.0.1`. As mensagens ao Codex têm o mesmo aviso das do Claude Code: qualquer
+  `/hooks`. Os hooks só falam com `127.0.0.1`. O Habblaud e o hook do Codex dividem uma chave secreta,
+  `~/.habblaud/codex-hook.key` (só você a lê): o hook assina cada chamada com ela e só age numa resposta assinada pelo
+  Habblaud, então outro programa que ocupe a porta do Habblaud com ele parado não aprova nada (a aprovação fica no
+  terminal). No Docker, os eventos e as aprovações do Codex só valem com essa assinatura, então ninguém na rede
+  consegue forjá-los. As mensagens ao Codex têm o mesmo aviso das do Claude Code: qualquer
   programa desta máquina que fale com o Habblaud consegue deixar uma mensagem na fila de uma sessão.
 - **O que aparece na tela:** resumos das atividades (ferramenta, arquivo, comando ou consulta), títulos das sessões,
   tarefas e estatísticas (e, no terminal, a conversa). Não exponha a porta em redes em que você não
