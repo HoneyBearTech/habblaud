@@ -388,9 +388,11 @@ and history sessions carry `provider: 'codex'` (absent = Claude Code). Ids: `<ac
   (`systemd`, `sss`, `ldap`, `nis`, `winbind`...) or anything that can't be read or confirmed keeps the key 0600 and
   `docker:up` warns: the container can't read the key, so Codex hook events don't reach Habblaud in Docker and
   approvals stay in the terminal. To have them, run `docker:up` as a user with uid 1000 (the default first user on
-  most systems), or run Habblaud outside Docker (`npm start`). `HABBLAUD_CODEX=0` as Compose resolves it for the container (`docker compose config`, from
-  the shell, this folder's `.env` or `docker-compose.yml`; if that command fails, `docker:up` says so and reads the
-  shell and `.env` itself) means no key is created, changed or mounted. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
+  most systems), or run Habblaud outside Docker (`npm start`). `HABBLAUD_CODEX=0` as Compose resolves it for the container means no key is created, changed or
+  mounted: `docker:up` asks `docker compose config` with the launch's own files (`COMPOSE_FILE` or Compose's defaults,
+  leaving out only the override it generates) and environment (with its `HABBLAUD_PORT`), for at most 20 s. If that
+  fails or times out, it doesn't guess: Codex is left out of that launch (no Codex folders, no key) and it says so;
+  fix `docker compose config` and run `docker:up` again. A copy of Habblaud started outside Docker with the same home folder puts the key back to 0600,
   so the Docker copy can't read it after its next restart until `npm run docker:up` runs again.
   Limits: the key protects against a program on the port *that can't read the key*; any program running as your own
   user can read it (and so can sign like Habblaud). Habblaud's proof covers only the one-time number, not the status

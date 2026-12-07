@@ -12,7 +12,7 @@ import { remotePortsFrom, renderOverride } from '../../scripts/docker-up';
 import { startRemoteListener, type RemoteListener } from '../http/remote';
 import { setQuiet } from '../log';
 import { tempDir } from '../test/fixtures';
-import { addToList, composeEnvValue, readEnvValue, updateEnv } from './envfile';
+import { addToList, readEnvValue, updateEnv } from './envfile';
 import { hashPassword, parsePasswordHash, verifyPassword } from './password';
 import { caCovers, caFingerprint, certTargets, ensureServerCert, isPrivateIpv4, isValidDomain, isValidName, lanAddresses, remoteTargets, serverCertStatus, tlsPaths } from './tls';
 
@@ -40,21 +40,6 @@ describe('password (scrypt)', () => {
 });
 
 describe('.env', () => {
-  it('composeEnvValue reads a value as Compose does: last assignment wins, inline comments only when unquoted', () => {
-    expect(composeEnvValue('X=1\nX=0\n', 'X')).toBe('0');
-    expect(composeEnvValue('X=1 # enabled\n', 'X')).toBe('1');
-    expect(composeEnvValue('X=1\t# enabled\n', 'X')).toBe('1');
-    expect(composeEnvValue('X=a#b\n', 'X')).toBe('a#b');
-    expect(composeEnvValue('X= # nothing\n', 'X')).toBe('');
-    expect(composeEnvValue('X="a # b" # c\n', 'X')).toBe('a # b');
-    expect(composeEnvValue("X='a # b'\n", 'X')).toBe('a # b');
-    expect(composeEnvValue('X="say \\"hi\\""\n', 'X')).toBe('say "hi"');
-    expect(composeEnvValue('export X=2\n# X=3\n', 'X')).toBe('2');
-    expect(composeEnvValue('XY=1\n', 'X')).toBeUndefined();
-    // readEnvValue keeps its first-occurrence rule for the files Habblaud writes.
-    expect(readEnvValue('X=1\nX=0\n', 'X')).toBe('1');
-  });
-
   it('replaces only the requested keys, removes with null and keeps comments', () => {
     const before = '# my .env\nHABBLAUD_PORT=4848\nHABBLAUD_REMOTE_PASSWORD=text\nHABBLAUD_REMOTE_USER=a\nHABBLAUD_REMOTE_USER=b\n';
     const after = updateEnv(before, { HABBLAUD_REMOTE_USER: 'ana', HABBLAUD_REMOTE_PASSWORD: null, HABBLAUD_REMOTE_NAME: 'myclaude' });

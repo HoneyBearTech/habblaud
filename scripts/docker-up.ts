@@ -55,7 +55,7 @@
 // Antigravity 5h/weekly usage: the helper that runs on the host (npm run antigravity-usage:install) writes
 // antigravity-usage.json to the same folder; nothing more is mounted. The summary at the end says whether it is up to date.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -68,7 +68,7 @@ import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/so
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
 import { makeClaudeRunner, MIN_CLAUDE_VERSION, readPackageVersion, updateInstalledMods, type ModUpdateResult } from './mod-install';
 import { tr } from '../shared/i18n';
-import { composeEnvValue, readEnvValue } from '../server/remote/envfile';
+import { readEnvValue } from '../server/remote/envfile';
 import { isTruthy, parseWorldConfig } from '../server/config';
 import { ensureServerCert, remoteTargets, remoteTlsBase, tlsPaths } from '../server/remote/tls';
 
@@ -423,34 +423,65 @@ export function codexAccountsPayload(mounts: AccountMount[]): AccountPayload[] {
   });
 }
 
-/**
- * HABBLAUD_CODEX turned off (0, false, off, no) for the container, read without Compose (the fallback of
- * codexSwitchFromCompose): from the environment of whoever runs docker:up or, when it isn't set there, from this
- * folder's .env (`envFile`, read by Compose's rules: composeEnvValue), the same precedence as Compose. Off = nothing
- * from Codex is mounted and the hook key is neither created, changed nor lent.
- */
-export function codexDisabled(env: NodeJS.ProcessEnv, envFile = ''): boolean {
-  const v = ('HABBLAUD_CODEX' in env ? env.HABBLAUD_CODEX : composeEnvValue(envFile, 'HABBLAUD_CODEX'))?.trim();
-  return !!v && !/^(1|true|yes|sim|on)$/i.test(v);
-}
-
 /** The service of docker-compose.yml whose environment the server gets. */
 const COMPOSE_SERVICE = 'habblaud';
+/** How long `docker compose config` may take; past it, the switch is unresolved. */
+export const COMPOSE_CONFIG_TIMEOUT_MS = 20_000;
+
+/** The files Compose looks for when no file is named (compose-go's defaults), base and override, in its order. */
+const COMPOSE_DEFAULT_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
+const COMPOSE_DEFAULT_OVERRIDES = ['compose.override.yaml', 'compose.override.yml', 'docker-compose.override.yaml', 'docker-compose.override.yml'];
 
 /**
- * Whether Codex is off in the container, from Compose's own resolved configuration (`docker compose config --format
- * json`, without the override): `services.habblaud.environment.HABBLAUD_CODEX`, read the way the server does (empty
- * or missing = on; otherwise on only when truthy, isTruthy). `rendered` undefined (the command failed) or not a
- * configuration with that service: `fallback()` (codexDisabled) and `fromCompose: false`, so docker:up can say so.
+ * The Compose files of the real launch (`docker compose up` in `root`, which names no file), minus only the override
+ * docker:up generates (`override`): `COMPOSE_FILE` split by `COMPOSE_PATH_SEPARATOR` (default `:`, `;` on Windows),
+ * paths relative to `root`; without it, Compose's own defaults found in `root` (the first base file and the first
+ * override file). [] = nothing left to read.
  */
-export function codexSwitchFromCompose(rendered: string | undefined, fallback: () => boolean): { disabled: boolean; fromCompose: boolean } {
+export function composeFilesForLookup(env: NodeJS.ProcessEnv, root: string, override: string, exists: (file: string) => boolean, platform: NodeJS.Platform = process.platform): string[] {
+  const listed = env.COMPOSE_FILE?.trim();
+  let files: string[];
+  if (listed) {
+    const sep = env.COMPOSE_PATH_SEPARATOR || (platform === 'win32' ? ';' : ':');
+    files = listed.split(sep).map((f) => f.trim()).filter(Boolean);
+  } else {
+    const base = COMPOSE_DEFAULT_FILES.find((f) => exists(join(root, f)));
+    const extra = base ? COMPOSE_DEFAULT_OVERRIDES.find((f) => exists(join(root, f))) : undefined;
+    files = [base, extra].filter((f): f is string => !!f);
+  }
+  return files.filter((f) => resolve(root, f) !== resolve(override));
+}
+
+/** What running `docker compose config` gave (the fields of spawnSync's result that count). */
+export interface ComposeRun {
+  status: number | null;
+  stdout?: string | null;
+  signal?: string | null;
+  error?: { code?: string; message?: string };
+}
+
+/** Runs `docker <args>` (the real one: spawnSync with a timeout); injectable for tests. */
+export type ComposeRunner = (args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => ComposeRun;
+
+const spawnRunner: ComposeRunner = (args, opts) =>
+  spawnSync('docker', args, { cwd: opts.cwd, env: opts.env, encoding: 'utf8', timeout: opts.timeoutMs, maxBuffer: 16 * 1024 * 1024 }) as ComposeRun;
+
+/**
+ * Whether Codex is off in the container, from Compose's own resolved configuration: `services.habblaud.environment
+ * .HABBLAUD_CODEX` of `docker compose config --format json`, read the way the server does (empty or missing = on;
+ * otherwise on only when truthy, isTruthy). Never a guess: a run that failed, timed out or gave no configuration with
+ * that service is `unresolved` (with the reason).
+ */
+export function codexSwitchFromCompose(run: ComposeRun): { disabled: boolean } | { unresolved: string } {
+  if (run.error) return { unresolved: run.error.code === 'ETIMEDOUT' ? `timed out after ${COMPOSE_CONFIG_TIMEOUT_MS / 1000} s` : (run.error.code ?? run.error.message ?? 'error') };
+  if (run.status !== 0) return { unresolved: run.signal ? `stopped (${run.signal})` : `exit code ${run.status}` };
   let service: unknown;
   try {
-    service = rendered === undefined ? undefined : (JSON.parse(rendered) as { services?: Record<string, unknown> }).services?.[COMPOSE_SERVICE];
+    service = (JSON.parse(run.stdout ?? '') as { services?: Record<string, unknown> }).services?.[COMPOSE_SERVICE];
   } catch {
-    service = undefined;
+    return { unresolved: 'output is not JSON' };
   }
-  if (!service || typeof service !== 'object') return { disabled: fallback(), fromCompose: false };
+  if (!service || typeof service !== 'object') return { unresolved: `no "${COMPOSE_SERVICE}" service` };
   const env = (service as { environment?: unknown }).environment;
   let raw: unknown;
   if (Array.isArray(env)) {
@@ -460,13 +491,32 @@ export function codexSwitchFromCompose(rendered: string | undefined, fallback: (
     raw = (env as Record<string, unknown>).HABBLAUD_CODEX;
   }
   const value = raw === undefined || raw === null ? '' : String(raw).trim();
-  return { disabled: !!value && !isTruthy(value), fromCompose: true };
+  return { disabled: !!value && !isTruthy(value) };
 }
 
-/** `docker compose config --format json` of this folder's docker-compose.yml alone (the override is left out), or undefined. */
-function composeConfig(): string | undefined {
-  const r = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', 'config', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : undefined;
+/**
+ * HABBLAUD_CODEX as the real launch will resolve it: `docker compose [-f <file>...] config --format json` in `root`
+ * with the launch's files (composeFilesForLookup: without only our override) and environment (`env` plus the
+ * HABBLAUD_PORT docker:up passes), within COMPOSE_CONFIG_TIMEOUT_MS. `unresolved` when it can't be told.
+ */
+export function resolveCodexSwitch(o: {
+  env: NodeJS.ProcessEnv;
+  port: number;
+  root: string;
+  override: string;
+  exists: (file: string) => boolean;
+  platform?: NodeJS.Platform;
+  run?: ComposeRunner;
+}): { disabled: boolean } | { unresolved: string } {
+  const files = composeFilesForLookup(o.env, o.root, o.override, o.exists, o.platform);
+  if (!files.length) return { unresolved: 'no Compose file besides the generated override' };
+  const args = ['compose', ...files.flatMap((f) => ['-f', f]), 'config', '--format', 'json'];
+  return codexSwitchFromCompose((o.run ?? spawnRunner)(args, { cwd: o.root, env: composeEnv(o.env, o.port), timeoutMs: COMPOSE_CONFIG_TIMEOUT_MS }));
+}
+
+/** The environment of every `docker compose` docker:up runs: the shell's, with its HABBLAUD_PORT (it wins over a .env). */
+function composeEnv(env: NodeJS.ProcessEnv, port: number): NodeJS.ProcessEnv {
+  return { ...env, HABBLAUD_PORT: String(port) };
 }
 
 /**
@@ -992,7 +1042,7 @@ function checkDocker(): { desktop: boolean } {
 
 function compose(args: string[], port: number): void {
   // Explicit HABBLAUD_PORT: it wins over a possible .env in the project folder.
-  const res = spawnSync('docker', ['compose', ...args], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, HABBLAUD_PORT: String(port) } });
+  const res = spawnSync('docker', ['compose', ...args], { cwd: ROOT, stdio: 'inherit', env: composeEnv(process.env, port) });
   if (res.error) fail(tr('couldn\'t run "docker compose {0}": {1}', [args.join(' '), res.error.message]));
   if (res.status !== 0) fail(tr('"docker compose {0}" failed (code {1}).', [args.join(' '), res.status ?? res.signal]));
 }
@@ -1155,9 +1205,18 @@ async function up(opts: Options, port: number): Promise<void> {
   // Codex folder (CODEX_HOME) listed or found as if it were Claude Code's: it is not mounted as a Claude account.
   // It goes in (only the conversations and the locks) as a Codex account, just below.
   const claudeRefused = codexDirsRefused(process.env, HOME);
-  const codexSwitch = codexSwitchFromCompose(composeConfig(), () => codexDisabled(process.env, readEnvFile()));
-  if (!codexSwitch.fromCompose) warn(tr("couldn't ask Docker Compose for HABBLAUD_CODEX (docker compose config); read it from the shell and .env instead."));
-  const codexDirs = codexSwitch.disabled ? [] : discoverCodexDirs(process.env, HOME);
+  // HABBLAUD_CODEX as Compose resolves it for this launch. Unresolved: Codex stays out this time (its folders and the
+  // hook key, which is neither created, changed nor mounted), rather than guessing.
+  const codexSwitch = resolveCodexSwitch({ env: process.env, port, root: ROOT, override: OVERRIDE_FILE, exists: existsSync });
+  if ('unresolved' in codexSwitch) {
+    warn(
+      tr(
+        "couldn't tell whether Codex is on for the container: docker compose config failed ({0}). Codex is left out this time (no Codex folders and no hook key, which Codex in Docker needs). Check that docker compose config works in this folder, then run npm run docker:up again.",
+        [codexSwitch.unresolved],
+      ),
+    );
+  }
+  const codexDirs = 'unresolved' in codexSwitch || codexSwitch.disabled ? [] : discoverCodexDirs(process.env, HOME);
   for (const dir of claudeRefused) if (!codexDirs.includes(dir)) warn(tr('{0} is a Codex folder, not a Claude Code one; account skipped.', [tildify(dir)]));
   const codexAccounts = detectCodexAccounts(codexDirs, {
     home: HOME,

@@ -13,8 +13,11 @@ import {
   antigravityDisabled,
   CODEX_MOUNTED_SUBDIRS,
   codexAccountsPayload,
-  codexDisabled,
   codexSwitchFromCompose,
+  composeFilesForLookup,
+  COMPOSE_CONFIG_TIMEOUT_MS,
+  type ComposeRunner,
+  resolveCodexSwitch,
   COPILOT_MOUNTED_FILES,
   COPILOT_MOUNTED_SUBDIRS,
   copilotAccountsPayload,
@@ -131,6 +134,7 @@ describe('docker-up', () => {
     expect(yamlString('a"b$c')).toBe('"a\\"b$$c"');
   });
 
+
   it('Codex: mounts ONLY sessions/, archived_sessions/ and thread-writer-locks/ (read-only) and passes the accounts with the host folder', () => {
     expect([...CODEX_MOUNTED_SUBDIRS]).toEqual(['sessions', 'archived_sessions', 'thread-writer-locks']);
     const host = '/Users/fulano/.codex';
@@ -160,46 +164,78 @@ describe('docker-up', () => {
     ]);
     // Without Codex: no HABBLAUD_CODEX_DIRS.
     expect(renderOverride(claude)).not.toContain('HABBLAUD_CODEX_DIRS');
-    expect(codexDisabled({ HABBLAUD_CODEX: '0' })).toBe(true);
-    expect(codexDisabled({ HABBLAUD_CODEX: 'off' })).toBe(true);
-    expect(codexDisabled({ HABBLAUD_CODEX: '1' })).toBe(false);
-    expect(codexDisabled({})).toBe(false);
-    // From the .env Compose reads, unless the shell sets it (the shell wins, as in Compose, even when empty).
-    expect(codexDisabled({}, 'HABBLAUD_CODEX=0\n')).toBe(true);
-    expect(codexDisabled({}, '# HABBLAUD_CODEX=0\nHABBLAUD_PORT=4848\n')).toBe(false);
-    expect(codexDisabled({}, 'export HABBLAUD_CODEX="off"\n')).toBe(true);
-    expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
-    expect(codexDisabled({ HABBLAUD_CODEX: '' }, 'HABBLAUD_CODEX=0\n')).toBe(false);
-    expect(codexDisabled({ HABBLAUD_CODEX: '0' }, 'HABBLAUD_CODEX=1\n')).toBe(true);
-    // Compose's rules for the .env: the last assignment wins, an unquoted inline comment isn't part of the value.
-    expect(codexDisabled({}, 'HABBLAUD_CODEX=1\nHABBLAUD_CODEX=0\n')).toBe(true);
-    expect(codexDisabled({}, 'HABBLAUD_CODEX=0\nHABBLAUD_CODEX=1\n')).toBe(false);
-    expect(codexDisabled({}, 'HABBLAUD_CODEX=1 # enabled\n')).toBe(false);
-    expect(codexDisabled({}, 'HABBLAUD_CODEX=0 # off for now\n')).toBe(true);
-    expect(codexDisabled({ HABBLAUD_CODEX: '1' }, 'HABBLAUD_CODEX=1\nHABBLAUD_CODEX=0\n')).toBe(false);
   });
 
-  it("codexSwitchFromCompose: Compose's resolved HABBLAUD_CODEX decides, read as the server does; a failure falls back", () => {
-    const rendered = (environment: unknown) => JSON.stringify({ name: 'habblaud', services: { habblaud: { image: 'habblaud:local', environment } } });
-    const never = () => {
-      throw new Error('the fallback must not run when Compose answered');
-    };
+  it("codexSwitchFromCompose: Compose's resolved HABBLAUD_CODEX decides, read as the server does; anything else is unresolved, never a guess", () => {
+    const ok = (environment: unknown) => ({ status: 0, stdout: JSON.stringify({ name: 'habblaud', services: { habblaud: { image: 'habblaud:local', environment } } }) });
     // `HABBLAUD_CODEX: 0` in the YAML: Compose renders the string "0" (a number is read the same way).
-    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '0' }), never)).toEqual({ disabled: true, fromCompose: true });
-    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: 0 }), never)).toEqual({ disabled: true, fromCompose: true });
-    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: 'off' }), never)).toEqual({ disabled: true, fromCompose: true });
+    expect(codexSwitchFromCompose(ok({ HABBLAUD_CODEX: '0' }))).toEqual({ disabled: true });
+    expect(codexSwitchFromCompose(ok({ HABBLAUD_CODEX: 0 }))).toEqual({ disabled: true });
+    expect(codexSwitchFromCompose(ok({ HABBLAUD_CODEX: 'off' }))).toEqual({ disabled: true });
     // `${OFFICE_CODEX}` already interpolated by Compose to 1: on.
-    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '1' }), never)).toEqual({ disabled: false, fromCompose: true });
-    expect(codexSwitchFromCompose(rendered(['OTHER=x', 'HABBLAUD_CODEX=0', 'HABBLAUD_CODEX=1']), never)).toEqual({ disabled: false, fromCompose: true });
+    expect(codexSwitchFromCompose(ok({ HABBLAUD_CODEX: '1' }))).toEqual({ disabled: false });
+    expect(codexSwitchFromCompose(ok(['OTHER=x', 'HABBLAUD_CODEX=0', 'HABBLAUD_CODEX=1']))).toEqual({ disabled: false });
     // Missing or empty: the server's default, on.
-    expect(codexSwitchFromCompose(rendered({ OTHER: '0' }), never)).toEqual({ disabled: false, fromCompose: true });
-    expect(codexSwitchFromCompose(rendered({ HABBLAUD_CODEX: '' }), never)).toEqual({ disabled: false, fromCompose: true });
-    expect(codexSwitchFromCompose(rendered(undefined), never)).toEqual({ disabled: false, fromCompose: true });
-    // The command failed, or the output isn't a configuration with the service: the fallback reader, said so.
-    for (const bad of [undefined, '', 'not json', JSON.stringify({ services: { other: {} } }), JSON.stringify({})]) {
-      expect(codexSwitchFromCompose(bad, () => true), JSON.stringify(bad)).toEqual({ disabled: true, fromCompose: false });
-      expect(codexSwitchFromCompose(bad, () => false)).toEqual({ disabled: false, fromCompose: false });
-    }
+    expect(codexSwitchFromCompose(ok({ OTHER: '0' }))).toEqual({ disabled: false });
+    expect(codexSwitchFromCompose(ok({ HABBLAUD_CODEX: '' }))).toEqual({ disabled: false });
+    expect(codexSwitchFromCompose(ok(undefined))).toEqual({ disabled: false });
+    // Failed, timed out, killed, not found, bad JSON, no service: unresolved, with the reason.
+    expect(codexSwitchFromCompose({ status: 1, stdout: '' })).toEqual({ unresolved: 'exit code 1' });
+    expect(codexSwitchFromCompose({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } })).toEqual({ unresolved: 'timed out after 20 s' });
+    expect(codexSwitchFromCompose({ status: null, signal: 'SIGKILL' })).toEqual({ unresolved: 'stopped (SIGKILL)' });
+    expect(codexSwitchFromCompose({ status: null, error: { code: 'ENOENT' } })).toEqual({ unresolved: 'ENOENT' });
+    expect(codexSwitchFromCompose({ status: 0, stdout: 'not json' })).toEqual({ unresolved: 'output is not JSON' });
+    expect(codexSwitchFromCompose({ status: 0, stdout: '' })).toEqual({ unresolved: 'output is not JSON' });
+    expect(codexSwitchFromCompose({ status: 0, stdout: JSON.stringify({ services: { other: {} } }) })).toEqual({ unresolved: 'no "habblaud" service' });
+    expect(codexSwitchFromCompose({ status: 0, stdout: '{}' })).toEqual({ unresolved: 'no "habblaud" service' });
+  });
+
+  it('composeFilesForLookup: the launch\'s Compose files (COMPOSE_FILE or the defaults), without only the generated override', () => {
+    const root = slash('/proj');
+    const override = join(root, 'docker-compose.override.yml');
+    const has = (...names: string[]) => (f: string) => names.some((n) => join(root, n) === f);
+    // No COMPOSE_FILE: Compose's defaults; our override is dropped, a user's own override file stays.
+    expect(composeFilesForLookup({}, root, override, has('docker-compose.yml', 'docker-compose.override.yml'), 'linux')).toEqual(['docker-compose.yml']);
+    expect(composeFilesForLookup({}, root, override, has('docker-compose.yml'), 'linux')).toEqual(['docker-compose.yml']);
+    expect(composeFilesForLookup({}, root, override, has('compose.yaml', 'docker-compose.yml', 'compose.override.yaml'), 'linux')).toEqual(['compose.yaml', 'compose.override.yaml']);
+    expect(composeFilesForLookup({}, root, override, has(), 'linux')).toEqual([]);
+    // COMPOSE_FILE: exactly its list (separator `:`, `;` on Windows, or COMPOSE_PATH_SEPARATOR), minus our override.
+    const any = () => true;
+    expect(composeFilesForLookup({ COMPOSE_FILE: 'docker-compose.yml:extra.yml:docker-compose.override.yml' }, root, override, any, 'linux')).toEqual(['docker-compose.yml', 'extra.yml']);
+    expect(composeFilesForLookup({ COMPOSE_FILE: `docker-compose.yml:${override}` }, root, override, any, 'linux')).toEqual(['docker-compose.yml']);
+    expect(composeFilesForLookup({ COMPOSE_FILE: 'a.yml;b.yml' }, root, override, any, 'win32')).toEqual(['a.yml', 'b.yml']);
+    expect(composeFilesForLookup({ COMPOSE_FILE: 'a.yml,b.yml', COMPOSE_PATH_SEPARATOR: ',' }, root, override, any, 'linux')).toEqual(['a.yml', 'b.yml']);
+    expect(composeFilesForLookup({ COMPOSE_FILE: 'docker-compose.override.yml' }, root, override, any, 'linux')).toEqual([]);
+  });
+
+  it('resolveCodexSwitch: runs Compose with the launch\'s files and environment (HABBLAUD_PORT included) and a finite timeout', () => {
+    const root = slash('/proj');
+    const override = join(root, 'docker-compose.override.yml');
+    const calls: Array<{ args: string[]; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }> = [];
+    const answer =
+      (r: ReturnType<ComposeRunner>): ComposeRunner =>
+      (args, opts) => {
+        calls.push({ args, ...opts });
+        return r;
+      };
+    const rendered = JSON.stringify({ services: { habblaud: { environment: { HABBLAUD_CODEX: '0' } } } });
+    const base = { env: { COMPOSE_FILE: 'docker-compose.yml:mine.yml:docker-compose.override.yml', OFFICE: 'x' }, port: 4848, root, override, exists: () => true, platform: 'linux' as const };
+    expect(resolveCodexSwitch({ ...base, run: answer({ status: 0, stdout: rendered }) })).toEqual({ disabled: true });
+    expect(calls[0]).toEqual({
+      args: ['compose', '-f', 'docker-compose.yml', '-f', 'mine.yml', 'config', '--format', 'json'],
+      cwd: root,
+      env: { COMPOSE_FILE: 'docker-compose.yml:mine.yml:docker-compose.override.yml', OFFICE: 'x', HABBLAUD_PORT: '4848' },
+      timeoutMs: COMPOSE_CONFIG_TIMEOUT_MS,
+    });
+    expect(COMPOSE_CONFIG_TIMEOUT_MS).toBe(20_000);
+    // The timeout expiring (spawnSync's ETIMEDOUT): unresolved.
+    expect(resolveCodexSwitch({ ...base, run: answer({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }) })).toEqual({ unresolved: 'timed out after 20 s' });
+    // Nothing to read but our override: unresolved, and Compose isn't even run.
+    const before = calls.length;
+    expect(resolveCodexSwitch({ ...base, env: { COMPOSE_FILE: 'docker-compose.override.yml' }, run: answer({ status: 0, stdout: rendered }) })).toEqual({
+      unresolved: 'no Compose file besides the generated override',
+    });
+    expect(calls.length).toBe(before);
   });
 
   it('Copilot: mounts ONLY session-state/ and the open-sessions-state.json file (read-only), skipping a missing file', () => {
