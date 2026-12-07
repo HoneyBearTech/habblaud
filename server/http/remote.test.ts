@@ -446,6 +446,11 @@ describe('normalizeIp and sourceKey', () => {
     expect(normalizeIp('2001:db8:0:1:1:1:1:1')).toBe('2001:db8:0:1:1:1:1:1');
     expect(normalizeIp('fe80::1%eth0')).toBe('fe80::1');
     expect(normalizeIp(' 203.0.113.5 ')).toBe('203.0.113.5');
+    // A zone belongs to IPv6 only, and an empty one is junk.
+    expect(normalizeIp('192.0.2.1%x')).toBeUndefined();
+    expect(normalizeIp('::ffff:192.0.2.1%x')).toBeUndefined();
+    expect(normalizeIp('fe80::1%')).toBeUndefined();
+    expect(normalizeIp('%eth0')).toBeUndefined();
     expect(normalizeIp('not an address')).toBeUndefined();
     expect(normalizeIp('')).toBeUndefined();
     expect(normalizeIp(undefined)).toBeUndefined();
@@ -485,6 +490,9 @@ describe('clientSource and parseTrustProxy', () => {
     expect(clientSource('192.0.2.1', 'unknown', trusted)).toBe('192.0.2.1');
     expect(clientSource('192.0.2.1', '198.51.100.7, junk', trusted)).toBe('192.0.2.1');
     expect(clientSource('192.0.2.1', '192.0.2.2', trusted)).toBe('192.0.2.1');
+    // An IPv4 address with a zone, or an empty zone, is junk.
+    expect(clientSource('192.0.2.1', '198.51.100.7, 192.0.2.1%x', trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', '198.51.100.7, 2001:db8::1%, 192.0.2.2', trusted)).toBe('192.0.2.1');
     expect(clientSource(undefined, '198.51.100.7', trusted)).toBe('unknown');
   });
 
@@ -499,6 +507,12 @@ describe('clientSource and parseTrustProxy', () => {
     expect([...r.ips].sort()).toEqual(['192.0.2.1', '192.0.2.2', '2001:db8::1']);
     expect(r.invalid).toEqual(['192.0.2.0/24']);
     expect(parseTrustProxy(undefined)).toEqual({ ips: new Set(), invalid: [] });
+  });
+
+  it('parseTrustProxy reports entries with a zone (also an IPv4 one or an empty one) and link-local IPv6 as invalid', () => {
+    const r = parseTrustProxy('192.0.2.1%x, fe80::1%, 2001:db8::1%eth0, fe80::1, FEBF::2, fec0::1, 192.0.2.3');
+    expect(r.invalid).toEqual(['192.0.2.1%x', 'fe80::1%', '2001:db8::1%eth0', 'fe80::1', 'FEBF::2']);
+    expect([...r.ips]).toEqual(['fec0::1', '192.0.2.3']);
   });
 });
 

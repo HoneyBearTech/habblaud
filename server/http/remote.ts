@@ -306,7 +306,7 @@ function formatIpv6(groups: readonly number[]): string {
 }
 
 /**
- * An address in one normal form, or undefined if it isn't an IP address: no zone ("%eth0"), IPv4 written inside IPv6
+ * An address in one normal form, or undefined if it isn't an IP address: no zone ("%eth0", IPv6 only), IPv4 written inside IPv6
  * (::ffff:1.2.3.4, how a server listening for both kinds sees an IPv4 client) as plain IPv4, and IPv6 written one way,
  * so that different spellings of one address compare equal.
  */
@@ -314,11 +314,18 @@ export function normalizeIp(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   let a = raw.trim();
   const zone = a.indexOf('%');
-  if (zone >= 0) a = a.slice(0, zone);
+  if (zone >= 0) {
+    // Only IPv6 has zones, and an empty one is junk.
+    if (zone === a.length - 1 || !net.isIPv6(a.slice(0, zone))) return undefined;
+    a = a.slice(0, zone);
+  }
   if (net.isIPv4(a)) return a;
   if (!net.isIPv6(a)) return undefined;
   const g = ipv6Groups(a);
-  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    // An IPv4 address has no zone, however it is written.
+    return zone >= 0 ? undefined : `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
+  }
   return formatIpv6(g);
 }
 
@@ -328,15 +335,19 @@ export function sourceKey(ip: string): string {
   return `${formatIpv6([...ipv6Groups(ip).slice(0, 4), 0, 0, 0, 0])}/64`;
 }
 
-/** HABBLAUD_REMOTE_TRUST_PROXY: exact IP addresses, comma-separated. `invalid` holds what isn't one (warned about and ignored). */
+/**
+ * HABBLAUD_REMOTE_TRUST_PROXY: exact IP addresses, comma-separated. `invalid` holds what isn't one (warned about and
+ * ignored), and also entries with a zone or link-local IPv6 addresses (fe80::/10): the same link-local address can
+ * repeat on different networks, and the zone is dropped when matching.
+ */
 export function parseTrustProxy(raw: string | undefined): { ips: Set<string>; invalid: string[] } {
   const ips = new Set<string>();
   const invalid: string[] = [];
   for (const part of (raw ?? '').split(',')) {
     const p = part.trim();
     if (!p) continue;
-    const ip = normalizeIp(p);
-    if (ip) ips.add(ip);
+    const ip = p.includes('%') ? undefined : normalizeIp(p);
+    if (ip && !(net.isIPv6(ip) && (ipv6Groups(ip)[0] & 0xffc0) === 0xfe80)) ips.add(ip);
     else invalid.push(p);
   }
   return { ips, invalid };
