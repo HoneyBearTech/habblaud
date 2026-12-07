@@ -1,13 +1,21 @@
 // Local key of the Codex hook (codex/key.ts) with node:fs partly faked: a chmod that fails is never ignored (the key
 // is refused), and creating the key publishes it atomically, so a starter that loses the race reads the winner's
-// whole key and never overwrites it. Synthetic keys, temporary folders.
+// whole key and never overwrites it; a temporary file that can't be removed doesn't stop the start, and a filesystem
+// without hard links gets the key created in place. Synthetic keys, temporary folders.
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from '../test/fixtures';
-import { HOOK_KEY_FILE, readHookKey } from './key';
+import { HOOK_KEY_FILE, readHookKey, startupHookKey } from './key';
 
-const faults = vi.hoisted(() => ({ chmod: false, beforeLink: undefined as undefined | (() => void) }));
+const faults = vi.hoisted(() => ({
+  chmod: false,
+  beforeLink: undefined as undefined | (() => void),
+  /** Error code link() fails with. */
+  link: undefined as undefined | string,
+  /** rm of the temporary file is denied. */
+  rmTmp: false,
+}));
 
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -17,9 +25,14 @@ vi.mock('node:fs', async (importOriginal) => {
   };
   const linkSync: typeof fs.linkSync = (existing, target) => {
     faults.beforeLink?.();
+    if (faults.link) throw Object.assign(new Error(`link failed (${faults.link})`), { code: faults.link });
     return fs.linkSync(existing, target);
   };
-  return { ...fs, default: { ...fs, chmodSync, linkSync }, chmodSync, linkSync };
+  const rmSync: typeof fs.rmSync = (path, opts) => {
+    if (faults.rmTmp && String(path).endsWith('.tmp')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    return fs.rmSync(path, opts);
+  };
+  return { ...fs, default: { ...fs, chmodSync, linkSync, rmSync }, chmodSync, linkSync, rmSync };
 });
 
 const KEY = Buffer.alloc(32, 1);
@@ -29,6 +42,8 @@ const cleanups: Array<() => void> = [];
 afterEach(() => {
   faults.chmod = false;
   faults.beforeLink = undefined;
+  faults.link = undefined;
+  faults.rmTmp = false;
   for (const c of cleanups.splice(0)) c();
 });
 
@@ -92,5 +107,46 @@ describe('readHookKey: creating the key atomically', () => {
     expect(readFileSync(file).equals(r.key!)).toBe(true);
     if (!noModes) expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readdirSync(d)).toEqual([HOOK_KEY_FILE]);
+  });
+});
+
+describe('creating the key: clean-up and filesystems without hard links', () => {
+  it('a temporary file that can\'t be removed: startup still returns the key, with a warning naming the file', () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    faults.rmTmp = true;
+    const r = startupHookKey({ codex: true, inDocker: false, home: tmp.dir, env: {} });
+    expect(r.key).toHaveLength(32);
+    const d = join(tmp.dir, '.habblaud');
+    const left = readdirSync(d).filter((n) => n.endsWith('.tmp'));
+    expect(left).toHaveLength(1);
+    expect(r.warning).toContain(join(d, left[0]));
+    // The published key is the one read next time.
+    faults.rmTmp = false;
+    expect(readHookKey(d).key!.equals(r.key!)).toBe(true);
+  });
+
+  it.each(['EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'EXDEV', 'ENOSYS'])('link() failing with %s: the key is created in place (0600, 32 bytes) and read', (code) => {
+    const d = dir();
+    faults.link = code;
+    const r = readHookKey(d, { create: true });
+    expect(r.key).toHaveLength(32);
+    expect(r.createError).toBeUndefined();
+    const file = join(d, HOOK_KEY_FILE);
+    expect(readFileSync(file).equals(r.key!)).toBe(true);
+    if (!noModes) expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(d)).toEqual([HOOK_KEY_FILE]);
+    // Created in place, never overwritten: a second start reads the same key.
+    expect(readHookKey(d, { create: true }).key!.equals(r.key!)).toBe(true);
+  });
+
+  it('link() failing for another reason: no key, and the startup warning names the error code', () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    faults.link = 'EIO';
+    const r = startupHookKey({ codex: true, inDocker: false, home: tmp.dir, env: {} });
+    expect(r.key).toBeUndefined();
+    expect(r.warning).toContain('(EIO)');
+    expect(readdirSync(join(tmp.dir, '.habblaud'))).toEqual([]);
   });
 });

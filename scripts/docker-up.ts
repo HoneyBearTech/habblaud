@@ -891,13 +891,15 @@ export function prepareHookKey(o: {
   lookup?: AccountLookup;
 }): { file?: string; gid?: number; warnings: string[] } {
   const file = join(o.dir, HOOK_KEY_FILE);
-  const refused = (problem: HookKeyResult['problem']) => ({
+  const refused = (problem: HookKeyResult['problem'], createError?: string) => ({
     warnings: [
-      problem === 'invalid'
-        ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [file])
-        : problem === 'insecure'
-          ? tr("{0} is not a safe Codex hook key (it must be a regular file, not a link, owned by you, and its mode couldn't be fixed); fix or delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.", [file])
-          : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [file]),
+      createError
+        ? tr("couldn't create {0} ({1}); Codex hook events and approvals will be refused in the container.", [file, createError])
+        : problem === 'invalid'
+          ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [file])
+          : problem === 'insecure'
+            ? tr("{0} is not a safe Codex hook key (it must be a regular file, not a link, owned by you, and its mode couldn't be fixed); fix or delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.", [file])
+            : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [file]),
     ],
   });
   let exists = true;
@@ -906,10 +908,12 @@ export function prepareHookKey(o: {
   } catch {
     exists = false;
   }
+  const notes: string[] = [];
   if (!exists) {
     // A new key is born 0600, whatever the group read will be.
     const created = readHookKey(o.dir, { create: true, mode: 0o600 });
-    if (!created.key) return refused(created.problem);
+    if (!created.key) return refused(created.problem, created.createError);
+    if (created.leftover) notes.push(tr("the Codex hook key is ready, but its temporary file {0} couldn't be removed; you can delete it.", [created.leftover]));
   }
   // The group the file really has (an existing key keeps its mode until the decision; readHookKey checks the rest).
   let gid: number | undefined;
@@ -923,7 +927,7 @@ export function prepareHookKey(o: {
   if (!r.key) return refused(r.problem);
   const real = realFile(file);
   if (!real) return refused('unreadable');
-  return { file: real, gid: plan.groupAdd, warnings: plan.warning ? [plan.warning] : [] };
+  return { file: real, gid: plan.groupAdd, warnings: [...notes, ...(plan.warning ? [plan.warning] : [])] };
 }
 
 /** Prepares the hook key in ~/.habblaud with this computer's facts, saying the warnings (prepareHookKey). */

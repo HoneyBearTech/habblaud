@@ -5,7 +5,7 @@
 // server checks age, reuse and proof (in constant time) and answers with its own proof of the same nonce, so the hook
 // knows it is talking to the Habblaud of this computer, and not to whoever took the port. Nothing here throws.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, closeSync, constants as fsConstants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, type Stats, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, type Stats, writeFileSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { tr } from '../../shared/i18n';
 
@@ -32,6 +32,10 @@ export interface HookKeyResult {
   file: string;
   key?: Buffer;
   problem?: HookKeyProblem;
+  /** Why creating the key failed (the error code, such as EACCES or ENOSPC), when it did. */
+  createError?: string;
+  /** A temporary file of the creation that couldn't be removed (the key itself is fine; it can be deleted by hand). */
+  leftover?: string;
 }
 
 /** open() flags: never through a symlink, never waiting on a FIFO (0 where the system doesn't have them). */
@@ -82,24 +86,76 @@ function readExisting(file: string, mode: number, secure: boolean): HookKeyResul
   }
 }
 
+/** link() errors that mean "this filesystem has no hard links": then the key is created in place (createInPlace). */
+const NO_HARD_LINKS = new Set(['EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'EXDEV', 'ENOSYS']);
+
+interface Published {
+  /** Error code when nothing was created (EEXIST = someone else's key is there: read it). */
+  error?: string;
+  /** Temporary file that couldn't be removed. */
+  leftover?: string;
+}
+
+/**
+ * Creates the key directly at its final name, for filesystems without hard links: exclusive create ('wx', 0600, so
+ * nothing is overwritten), then the bytes. A write that fails removes the file it created. Here a second starter that
+ * reads in between may see a short file (refused as invalid until it is restarted); with hard links that can't happen.
+ */
+function createInPlace(file: string, key: Buffer): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, 'wx', 0o600);
+  } catch (err) {
+    return String(errCode(err) ?? 'EIO');
+  }
+  try {
+    for (let n = 0; n < key.length; ) n += writeSync(fd, key, n, key.length - n);
+    return undefined;
+  } catch (err) {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // The short file stays refused (invalid) and is never overwritten; the warning says to delete it.
+    }
+    return String(errCode(err) ?? 'EIO');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Publishes a new key atomically: 32 random bytes in a temporary file of the same folder (0600), linked to the final
  * name (link() fails if it already exists, so nothing is overwritten), then the temporary file goes. Whoever finds
- * the final file always sees the whole key; a second process that loses the race keeps the winner's.
- * false = couldn't create (the caller reads whatever is there).
+ * the final file always sees the whole key; a second process that loses the race keeps the winner's. Where the
+ * filesystem has no hard links (NO_HARD_LINKS), createInPlace. Never throws: a temporary file that can't be removed
+ * is only reported (`leftover`), since the key is already published.
  */
-function publishKey(dir: string, file: string): boolean {
+function publishKey(dir: string, file: string): Published {
   const tmp = join(dir, `.${HOOK_KEY_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  const key = randomBytes(KEY_BYTES);
+  const out: Published = {};
+  let wroteTmp = false;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(tmp, randomBytes(KEY_BYTES), { mode: 0o600, flag: 'wx' });
-    linkSync(tmp, file);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    rmSync(tmp, { force: true });
+    writeFileSync(tmp, key, { mode: 0o600, flag: 'wx' });
+    wroteTmp = true;
+    try {
+      linkSync(tmp, file);
+    } catch (err) {
+      const code = String(errCode(err) ?? 'EIO');
+      out.error = NO_HARD_LINKS.has(code) ? createInPlace(file, key) : code;
+    }
+  } catch (err) {
+    out.error = String(errCode(err) ?? 'EIO');
   }
+  if (wroteTmp) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      out.leftover = tmp;
+    }
+  }
+  return out;
 }
 
 /**
@@ -117,9 +173,12 @@ export function readHookKey(dir: string, opts: { create?: boolean; mode?: number
   const secure = opts.repair ?? true;
   const r = readExisting(file, mode, secure);
   if (r.problem !== 'missing' || !opts.create) return r;
-  publishKey(dir, file);
+  const published = publishKey(dir, file);
   // The new key (or, if another process won the race, its key), with the mode asked for.
-  return readExisting(file, mode, secure);
+  const after = readExisting(file, mode, secure);
+  if (published.leftover) after.leftover = published.leftover;
+  if (!after.key && published.error && published.error !== 'EEXIST') after.createError = published.error;
+  return after;
 }
 
 /** The key of readHookKey, or undefined (missing, invalid or unreadable). */
@@ -140,10 +199,16 @@ export function startupHookKey(o: { codex: boolean; inDocker: boolean; home: str
   if (!o.codex) return {};
   if (!o.inDocker) {
     const r = readHookKey(join(o.home, '.habblaud'), { create: true });
-    if (r.key) return { key: r.key };
+    if (r.key) {
+      return r.leftover
+        ? { key: r.key, warning: tr("Codex: the hook key is ready, but its temporary file {0} couldn't be removed; you can delete it.", [r.leftover]) }
+        : { key: r.key };
+    }
     return {
       warning:
-        r.problem === 'invalid'
+        r.createError
+          ? tr("Codex: couldn't create the hook key {0} ({1}); Codex approvals stay in the terminal.", [r.file, r.createError])
+          : r.problem === 'invalid'
           ? tr('Codex: {0} is not a valid hook key (it must be a 32-byte file). Delete it and restart Habblaud to create a new one; until then, Codex approvals stay in the terminal.', [r.file])
           : r.problem === 'insecure'
             ? tr("Codex: {0} is not a safe hook key (it must be a regular file, not a link, owned by you and readable only by you, and its mode couldn't be fixed). Fix or delete it and restart Habblaud; until then, Codex approvals stay in the terminal.", [r.file])
