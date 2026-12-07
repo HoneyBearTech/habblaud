@@ -300,7 +300,7 @@ Install a certificate › CA certificate), checking the fingerprint the setup sh
   proxy reports `X-Forwarded-Proto: https`, but only on requests that come straight from that address. The proxy
   must add the visitor's address to `X-Forwarded-For` (or replace the header) and set `X-Forwarded-Proto` itself; a
   proxy that passes those headers on from the visitor unchanged must not be listed. List only the proxy's exact
-  address as Habblaud sees it (link-local addresses, `fe80::/10`, and addresses with a zone aren't accepted):
+  address as Habblaud sees it (link-local addresses, `fe80::/10` and `169.254.x.x`, and addresses with a zone aren't accepted):
   whoever can send through a listed address can choose the address the brake sees, and `127.0.0.1` trusts every
   program on this computer that connects to the remote port. The server log lists the trusted proxies and warns
   about entries it ignores. Docker ignores it.

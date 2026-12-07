@@ -314,7 +314,7 @@ en vérifiant l'empreinte que le setup a affichée.
   arrivent directement de cette adresse. Le proxy doit ajouter l'adresse du visiteur à `X-Forwarded-For` (ou
   remplacer l'en-tête) et définir lui-même `X-Forwarded-Proto` ; un proxy qui transmet ces en-têtes du visiteur sans
   les changer ne doit pas figurer dans la liste. N'indiquez que l'adresse exacte du proxy telle que Habblaud la voit
-  (les adresses link-local, `fe80::/10`, et les adresses avec une zone ne sont pas acceptées) : quiconque peut
+  (les adresses link-local, `fe80::/10` et `169.254.x.x`, et les adresses avec une zone ne sont pas acceptées) : quiconque peut
   envoyer par une adresse de la liste choisit l'adresse que voit le frein, et `127.0.0.1` fait confiance à tout
   programme de cet ordinateur qui se connecte au port distant. Le journal du serveur liste les proxies de confiance
   et signale les entrées qu'il ignore. Docker l'ignore.

@@ -298,7 +298,7 @@ credenciais › Instalar certificado › Certificado de CA), conferindo a impres
   `X-Forwarded-Proto: https`, mas só nas requisições que chegam direto desse endereço. O proxy precisa acrescentar o
   endereço do visitante ao `X-Forwarded-For` (ou trocar o cabeçalho) e definir ele mesmo o `X-Forwarded-Proto`; um
   proxy que repassa esses cabeçalhos do visitante sem mexer não pode ser listado. Liste só o endereço exato do proxy
-  como o Habblaud o vê (endereços link-local, `fe80::/10`, e endereços com zona não são aceitos): quem consegue
+  como o Habblaud o vê (endereços link-local, `fe80::/10` e `169.254.x.x`, e endereços com zona não são aceitos): quem consegue
   enviar por um endereço listado escolhe o endereço que o freio vê, e `127.0.0.1` confia em todo programa deste
   computador que se conecta à porta remota. O log do servidor lista os proxies confiáveis e avisa das entradas que
   ignora. O Docker ignora essa variável.

@@ -451,6 +451,12 @@ describe('normalizeIp and sourceKey', () => {
     expect(normalizeIp('::ffff:192.0.2.1%x')).toBeUndefined();
     expect(normalizeIp('fe80::1%')).toBeUndefined();
     expect(normalizeIp('%eth0')).toBeUndefined();
+    // The zone must be a plain interface name.
+    expect(normalizeIp('fe80::1%en0.1_a-b')).toBe('fe80::1');
+    expect(normalizeIp('fe80::1%e 0')).toBeUndefined();
+    expect(normalizeIp('fe80::1%e/0')).toBeUndefined();
+    expect(normalizeIp(`fe80::1%${'e'.repeat(64)}`)).toBe('fe80::1');
+    expect(normalizeIp(`fe80::1%${'e'.repeat(65)}`)).toBeUndefined();
     expect(normalizeIp('not an address')).toBeUndefined();
     expect(normalizeIp('')).toBeUndefined();
     expect(normalizeIp(undefined)).toBeUndefined();
@@ -493,6 +499,9 @@ describe('clientSource and parseTrustProxy', () => {
     // An IPv4 address with a zone, or an empty zone, is junk.
     expect(clientSource('192.0.2.1', '198.51.100.7, 192.0.2.1%x', trusted)).toBe('192.0.2.1');
     expect(clientSource('192.0.2.1', '198.51.100.7, 2001:db8::1%, 192.0.2.2', trusted)).toBe('192.0.2.1');
+    // So is an IPv6 address whose zone isn't a plain interface name.
+    expect(clientSource('192.0.2.1', '198.51.100.7, 2001:db8::1%e 0', trusted)).toBe('192.0.2.1');
+    expect(clientSource('192.0.2.1', '198.51.100.7, 2001:db8::1%e/0', trusted)).toBe('192.0.2.1');
     expect(clientSource(undefined, '198.51.100.7', trusted)).toBe('unknown');
   });
 
@@ -507,6 +516,12 @@ describe('clientSource and parseTrustProxy', () => {
     expect([...r.ips].sort()).toEqual(['192.0.2.1', '192.0.2.2', '2001:db8::1']);
     expect(r.invalid).toEqual(['192.0.2.0/24']);
     expect(parseTrustProxy(undefined)).toEqual({ ips: new Set(), invalid: [] });
+  });
+
+  it('parseTrustProxy reports IPv4 link-local addresses (169.254.0.0/16) as invalid, however written', () => {
+    const r = parseTrustProxy('169.254.1.1, ::ffff:169.254.1.1, ::FFFF:a9fe:0202, 169.253.1.1, 169.255.1.1');
+    expect(r.invalid).toEqual(['169.254.1.1', '::ffff:169.254.1.1', '::FFFF:a9fe:0202']);
+    expect([...r.ips]).toEqual(['169.253.1.1', '169.255.1.1']);
   });
 
   it('parseTrustProxy reports entries with a zone (also an IPv4 one or an empty one) and link-local IPv6 as invalid', () => {

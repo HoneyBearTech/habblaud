@@ -309,7 +309,7 @@ comprobando la huella digital que mostró el setup.
   directamente desde esa dirección. El proxy debe añadir la dirección del visitante a `X-Forwarded-For` (o reemplazar
   el encabezado) y poner él mismo `X-Forwarded-Proto`; un proxy que reenvía esos encabezados del visitante sin
   cambiarlos no debe estar en la lista. Pon solo la dirección exacta del proxy tal como la ve Habblaud (no se aceptan
-  direcciones link-local, `fe80::/10`, ni direcciones con zona): quien pueda enviar a través de una dirección de la
+  direcciones link-local, `fe80::/10` y `169.254.x.x`, ni direcciones con zona): quien pueda enviar a través de una dirección de la
   lista elige la dirección que ve el freno, y `127.0.0.1` confía en todo programa de esta computadora que se conecte
   al puerto remoto. El log del servidor lista los proxies de confianza y avisa de las entradas que ignora. Docker la
   ignora.

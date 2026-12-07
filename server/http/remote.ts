@@ -315,8 +315,8 @@ export function normalizeIp(raw: string | undefined): string | undefined {
   let a = raw.trim();
   const zone = a.indexOf('%');
   if (zone >= 0) {
-    // Only IPv6 has zones, and an empty one is junk.
-    if (zone === a.length - 1 || !net.isIPv6(a.slice(0, zone))) return undefined;
+    // Only IPv6 has zones, and only a plain interface name is one.
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(a.slice(zone + 1)) || !net.isIPv6(a.slice(0, zone))) return undefined;
     a = a.slice(0, zone);
   }
   if (net.isIPv4(a)) return a;
@@ -337,8 +337,8 @@ export function sourceKey(ip: string): string {
 
 /**
  * HABBLAUD_REMOTE_TRUST_PROXY: exact IP addresses, comma-separated. `invalid` holds what isn't one (warned about and
- * ignored), and also entries with a zone or link-local IPv6 addresses (fe80::/10): the same link-local address can
- * repeat on different networks, and the zone is dropped when matching.
+ * ignored), and also entries with a zone or link-local addresses (fe80::/10, 169.254.0.0/16): the same link-local
+ * address can repeat on different networks, and the zone is dropped when matching.
  */
 export function parseTrustProxy(raw: string | undefined): { ips: Set<string>; invalid: string[] } {
   const ips = new Set<string>();
@@ -347,7 +347,8 @@ export function parseTrustProxy(raw: string | undefined): { ips: Set<string>; in
     const p = part.trim();
     if (!p) continue;
     const ip = p.includes('%') ? undefined : normalizeIp(p);
-    if (ip && !(net.isIPv6(ip) && (ipv6Groups(ip)[0] & 0xffc0) === 0xfe80)) ips.add(ip);
+    const linkLocal = !!ip && (net.isIPv6(ip) ? (ipv6Groups(ip)[0] & 0xffc0) === 0xfe80 : ip.startsWith('169.254.'));
+    if (ip && !linkLocal) ips.add(ip);
     else invalid.push(p);
   }
   return { ips, invalid };
