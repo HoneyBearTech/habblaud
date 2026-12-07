@@ -13,7 +13,7 @@
 // Token counts are not read: the reply metadata carries numbers that look like usage, but what they count could not be
 // confirmed, so Antigravity agents show no tokens (and no cost).
 import { fileURLToPath } from 'node:url';
-import { describeCommand, describePrompt, describeTool, maskSecrets, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
+import { describeCommand, describePrompt, describeTool, maskedCut, SPECIAL, truncate, type ActivityDescription } from '../../../shared/activity';
 import type { Activity, AgentStats } from '../../../shared/types';
 import { tr } from '../../../shared/i18n';
 
@@ -237,16 +237,13 @@ function arg(args: Record<string, unknown>, ...names: string[]): string | undefi
   return undefined;
 }
 
-/** Characters of a prompt (whitespace already collapsed) that are masked before titles and lines are cut from it. */
-const PROMPT_SCAN = 8_000;
-
 /**
  * The prompt on one line with its secrets masked, BEFORE anything is cut from it: a secret across a cut would leak its
- * start, too short for the patterns to see. Whitespace is collapsed first (as truncate() does), so a long run of blanks
- * can't bring a cut secret into view; the scan is capped (PROMPT_SCAN) to keep huge prompts cheap.
+ * start, too short for the patterns to see. Masked with its lines kept (see `maskedCut`, which also caps the text it
+ * scans), then whitespace is collapsed as truncate() does.
  */
 export function maskedPrompt(raw: string): string {
-  return maskSecrets(raw.replace(/\s+/g, ' ').trim().slice(0, PROMPT_SCAN));
+  return maskedCut(raw).replace(/\s+/g, ' ').trim();
 }
 
 /** Activity of a prompt received by Antigravity: "Received “…”" (kind 'prompt', the basis of "Done in X"). */
