@@ -8,7 +8,7 @@
 // fs.watch is only an accelerator (in Docker with a macOS bind mount the events may not arrive).
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
-import { SPECIAL } from '../../shared/activity';
+import { maskedCut, SPECIAL } from '../../shared/activity';
 import type { Activity, AgentStatus, SourceInfo } from '../../shared/types';
 import type { AccountsService } from '../accounts/service';
 import { errMsg, log } from '../log';
@@ -757,7 +757,8 @@ export class ClaudeWatcher implements AgentSource {
     const spawn = meta?.toolUseId ? t.spawns.get(meta.toolUseId) : undefined;
     const parentId = spawn && spawn.owner !== t.key && office.has(spawn.owner) && !office.isSubDone(spawn.owner) ? spawn.owner : t.key;
     const journalLabel = file.runId ? this.journal(t, file.runId).get(file.agentId)?.label : undefined;
-    const title = meta?.description ?? spawn?.description ?? journalLabel;
+    const rawTitle = meta?.description ?? spawn?.description ?? journalLabel;
+    const title = rawTitle ? maskedCut(rawTitle, 120) : undefined;
     const background = meta?.requestShape ? meta.requestShape !== 'foreground' || !!spawn?.background : !!spawn?.background;
     const added = office.addSub({
       id,
