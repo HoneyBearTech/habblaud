@@ -2444,6 +2444,8 @@ export const FR: Readonly<Record<string, string>> = {
   "no CA certificate": "aucun certificat de la CA",
   "sign in: open Habblaud on this port in your browser and enter your username and password": "connectez-vous : ouvrez Habblaud sur ce port dans le navigateur et entrez votre nom d'utilisateur et votre mot de passe",
   "Remote access: couldn't listen on port {0} ({1}).": "Accès à distance : impossible d'écouter sur le port {0} ({1}).",
+  "Remote access: the list of signed-out sessions is unreadable ({0}); whoever was signed in has to sign in again.": "Accès à distance : la liste des sessions fermées est illisible ({0}) ; les personnes connectées doivent se reconnecter.",
+  "Remote access: couldn't save the list of signed-out sessions ({0}); it only holds until the next restart.": "Accès à distance : impossible d'enregistrer la liste des sessions fermées ({0}) ; elle ne vaut que jusqu'au prochain redémarrage.",
   "   Remote access: certificate reloaded.": "   Accès à distance : certificat rechargé.",
   "   Remote access: new certificate unreadable, keeping the previous one ({0}).": "   Accès à distance : nouveau certificat illisible, le précédent est conservé ({0}).",
   "Use https://": "Utilisez https://",
