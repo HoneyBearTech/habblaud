@@ -197,7 +197,9 @@ export class RemoteSessions {
         if (now <= notBefore + SESSION_MS) this.notBefore = notBefore;
       }
       for (const [sig, exp] of Object.entries(ended)) {
-        if (/^[A-Za-z0-9_-]{43}$/.test(sig) && typeof exp === 'number' && exp > now) this.revoked.set(sig, exp);
+        // A damaged entry would bring that signed-out session back.
+        if (!/^[A-Za-z0-9_-]{43}$/.test(sig) || typeof exp !== 'number' || !Number.isFinite(exp)) throw new Error('unexpected format');
+        if (exp > now) this.revoked.set(sig, exp);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;

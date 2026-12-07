@@ -138,6 +138,29 @@ describe('RemoteSessions', () => {
       expect(warn.mock.calls[0][0]).toContain('is unreadable');
     });
 
+    it.each([
+      ['a string expiry', { ['a'.repeat(43)]: 'tomorrow' }],
+      ['a key that is not a signature', { short: start + SESSION_MS }],
+    ])('an entry with %s counts as damaged', (_, content) => {
+      const warn = vi.spyOn(log, 'warn');
+      const earlier = open().issue().token;
+      writeFileSync(file, JSON.stringify(content));
+      now += 1000;
+      const restarted = open();
+      expect(restarted.verify(earlier)).toBe(false);
+      expect(saved()).toEqual({ notBefore: now });
+      expect(warn.mock.calls[0][0]).toContain('is unreadable');
+    });
+
+    it('an entry that already expired is dropped quietly', () => {
+      const warn = vi.spyOn(log, 'warn');
+      const earlier = open().issue().token;
+      writeFileSync(file, JSON.stringify({ ['a'.repeat(43)]: start }));
+      now += 1000;
+      expect(open().verify(earlier)).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it('a file that cannot be read also counts as damaged', () => {
       const warn = vi.spyOn(log, 'warn');
       const earlier = open().issue().token;
