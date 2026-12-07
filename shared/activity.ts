@@ -81,13 +81,24 @@ export function basename(p: string): string {
   return i >= 0 ? clean.slice(i + 1) : clean;
 }
 
-/** Host of a web address (masked: a subdomain can carry a token), or the start of what isn't one. */
+/** Host as written in a web address (after the scheme and any user:password@), before URL lower-cases it. */
+const RAW_HOST = /^\s*[a-z][a-z0-9+.-]*:[\\/]*(?:[^\\/?#]*@)?(\[[^\]]*\]|[^\\/?#:]*)/i;
+
+/**
+ * Host of a web address (masked: a subdomain can carry a token), or the start of what isn't one. URL.hostname is
+ * lower-cased, and a key with upper-case letters (AKIA...) would no longer look like one: when the host as written has
+ * a secret, that masked text is shown instead.
+ */
 function domainOf(url: string): string {
+  let host: string;
   try {
-    return maskedCut(new URL(url).hostname.replace(/^www\./, ''));
+    host = new URL(url).hostname;
   } catch {
     return maskedCut(url, 30);
   }
+  const raw = RAW_HOST.exec(url)?.[1];
+  if (raw && maskSecrets(raw) !== raw) host = maskSecrets(raw);
+  return maskedCut(host.replace(/^www\./i, ''));
 }
 
 function str(v: unknown): string {

@@ -149,6 +149,13 @@ describe('masked secrets', () => {
     const ws = describeShellJob('Monitor', { ws: { url: `wss://${tok}.example.com/stream` } });
     expect(ws.label).toBe('Listening to gh*_***.example.com');
     expect(JSON.stringify(ws)).not.toMatch(/ghp_a/i);
+    // URL lower-cases the host: an upper-case key in it is masked as written.
+    const key = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+    const upper = describeShellJob('Monitor', { ws: { url: `wss://${key}.example.com/stream` } });
+    expect(upper.label).toBe('Listening to AKIA***.example.com');
+    expect(JSON.stringify(upper)).not.toMatch(/AKIAABCD|akiaabcd/i);
+    expect(describeTool('WebFetch', { url: `https://user:pw@${key}.example.com:8080/x` }).text).toBe('Reading AKIA***.example.com');
+    expect(describeShellJob('Monitor', { ws: { url: 'wss://WWW.Events.example.com/stream' } }).label).toBe('Listening to events.example.com');
     // The "waiting for" text was cut and never masked.
     expect(describeWaitingFor(`waiting on ${tok}`)).toBe('waiting on gh*_***');
   });
