@@ -431,6 +431,19 @@ describe('Host/Origin guard', () => {
     expect(hostnameOf('[::1]junk')).toBeUndefined();
   });
 
+  it('Origin: same host and port as Host, with the default port written or not', () => {
+    expect(originAllowed('http://localhost', 'localhost:80', allowed)).toBe(true);
+    expect(originAllowed('http://localhost:80', 'localhost', allowed)).toBe(true);
+    expect(originAllowed('https://habblaud.example', 'habblaud.example', allowed)).toBe(true); // proxy that ends TLS
+    expect(originAllowed('https://habblaud.example', 'habblaud.example:443', allowed)).toBe(true);
+    expect(originAllowed('http://[::1]:4747', '[::1]:4747', allowed)).toBe(true);
+    expect(originAllowed('http://localhost:4748', 'localhost:4747', allowed)).toBe(false);
+    expect(originAllowed('http://localhost:8080', 'localhost', allowed)).toBe(false);
+    expect(originAllowed('http://localhost', 'localhost:443', allowed)).toBe(false);
+    expect(originAllowed('https://other.example', 'habblaud.example', allowed)).toBe(false);
+    expect(originAllowed('http://localhost', undefined, allowed)).toBe(false);
+  });
+
   it('createRequestGuard: another localhost port is refused, and passes with looseLoopbackOrigin', () => {
     const refused = (looseLoopbackOrigin?: boolean) => {
       const req = { method: 'POST', url: '/api/demo', headers: { host: 'localhost:4747', origin: 'http://localhost:8080', 'content-type': 'application/json' } };

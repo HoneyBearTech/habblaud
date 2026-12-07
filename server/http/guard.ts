@@ -92,8 +92,11 @@ export function originAllowed(origin: string | undefined, host: string | undefin
     return false;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-  if (host !== undefined && url.host.toLowerCase() === host.trim().toLowerCase()) return true;
   const name = hostnameOf(url.host);
+  // Same name and port. The scheme isn't compared: behind a proxy that ends TLS, an https page reaches us as http.
+  const defaultPort = url.protocol === 'https:' ? 443 : 80;
+  const hostPort = Number(/:(\d+)$/.exec(host?.trim() ?? '')?.[1] ?? defaultPort);
+  if (name && name === hostnameOf(host) && Number(url.port || defaultPort) === hostPort) return true;
   return !!name && ((looseLoopback && isLoopbackName(name)) || allowed.has(name));
 }
 
