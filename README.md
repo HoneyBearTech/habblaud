@@ -289,7 +289,18 @@ Install a certificate › CA certificate), checking the fingerprint the setup sh
   certificate at `https://<computador>.<tailnet>.ts.net`; add that name to `HABBLAUD_ALLOWED_HOSTS`. Always point it at
   the remote port, never at 4747 (which has no login).
 - **Session:** 30 days; changing the password (running the setup again) ends all of them, and **Settings › Phone
-  access › Sign out** ends the one on that device. After 5 wrong passwords in a row, each new attempt waits from 1 s up to 5 min.
+  access › Sign out** ends the one on that device.
+- **Wrong passwords:** after 5 in a row from one address, that address's next attempts wait from 1 s up to 5 min;
+  other addresses aren't slowed down (an IPv6 address counts with its whole /64 block). About 60 wrong passwords in
+  5 minutes from all addresses together pause every sign-in until those 5 minutes end. In Docker every visitor
+  arrives from Docker's own address, so they all share one brake.
+- **Behind a reverse proxy** (Node mode only): every visitor seems to come from the proxy's address and shares one
+  brake. `HABBLAUD_REMOTE_TRUST_PROXY=<the proxy's IP>` (set by hand; several separated by commas) makes Habblaud
+  read the visitor's address from `X-Forwarded-For`, and makes the sign-in cookie HTTPS-only (`Secure`) when the
+  proxy reports `X-Forwarded-Proto: https`, but only on requests that come straight from that address. List only
+  the proxy's exact address as Habblaud sees it: whoever can send through a listed address can choose the address
+  the brake sees, and `127.0.0.1` trusts every program on this computer that connects to the remote port. The
+  server log lists the trusted proxies and warns about entries that aren't IP addresses. Docker ignores it.
 - **IP changed?** `docker:up` re-issues the server certificate when the new IP is missing or when it's 30 days from
   expiring, with the same CA (the phone keeps trusting it); the server swaps the certificate without restarting.
 - **Turn off:** `npm run remote:setup -- --off` and `npm run docker:up`.
@@ -833,7 +844,8 @@ Everything works without configuring anything. If you need to adjust something, 
 | `HABBLAUD_TERMINAL` | on (local access only) | `0` turns off the terminal, answering and sending messages from the office, and the character editor. With the port exposed they're already off, with no way to turn them on. |
 | `HABBLAUD_PTY` | off | `1` turns on the interactive terminal (open, take over and end Claude Code sessions from the office; local access only and outside Docker) and **New agent** (also in Docker, through `npm run codex:bridge`). Read the warning in [Privacy and security](#privacy-and-security). |
 | `HABBLAUD_CLAUDE_BIN` | `claude` from PATH | The Claude Code executable that the interactive terminal and New agent run. |
-| `HABBLAUD_REMOTE_ALLOW` | `permissions` | What the [phone with login](#phone-with-login-and-https-approving-requests) can do: `permissions`, `messages`, `terminal`, `spawn` (comma-separated) or `none`. The other `HABBLAUD_REMOTE_*` are written by `npm run remote:setup`. |
+| `HABBLAUD_REMOTE_ALLOW` | `permissions` | What the [phone with login](#phone-with-login-and-https-approving-requests) can do: `permissions`, `messages`, `terminal`, `spawn` (comma-separated) or `none`. The other `HABBLAUD_REMOTE_*`, except `HABBLAUD_REMOTE_TRUST_PROXY`, are written by `npm run remote:setup`. |
+| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Node mode only, set by hand: exact IP addresses (comma-separated) of reverse proxies in front of the remote port, whose `X-Forwarded-For` and `X-Forwarded-Proto` count. See [Behind a reverse proxy](#phone-with-login-and-https-approving-requests). |
 | `HABBLAUD_MENSAGENS` | on (with the terminal) | `0` turns off only messages from the office (the box in the terminal and in the agent's details). |
 | `HABBLAUD_CODEX` | on | `0` turns off Codex in the office. |
 | `HABBLAUD_CODEX_DIRS` | automatic detection | Codex folders, comma-separated (instead of `~/.codex*` and `CODEX_HOME`). |
@@ -849,7 +861,7 @@ Everything works without configuring anything. If you need to adjust something, 
 
 **In Docker**, `HABBLAUD_PORT`, `HABBLAUD_BIND`, `HABBLAUD_ALLOWED_HOSTS`, `HABBLAUD_DEMO`, `HABBLAUD_TERMINAL`,
 `HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_ANTIGRAVITY`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, the `HABBLAUD_WORLD*` and the
-`HABBLAUD_REMOTE_*` apply (in `.env` or in the environment), as do `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` and
+`HABBLAUD_REMOTE_*` except `HABBLAUD_REMOTE_TRUST_PROXY` apply (in `.env` or in the environment), as do `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` and
 `HABBLAUD_ACCOUNTS` (read by `docker:up` on the host); the rest are fixed inside the container. Options: `npm run docker:up -- --no-build` (starts without rebuilding),
 `npm run docker:down` (stops) and `npm run docker:logs` (follows the logs).
 

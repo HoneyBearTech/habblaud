@@ -2458,6 +2458,8 @@ export const FR: Readonly<Record<string, string>> = {
   "HTTP WITHOUT encryption (HABBLAUD_REMOTE_INSECURE_HTTP)": "HTTP SANS chiffrement (HABBLAUD_REMOTE_INSECURE_HTTP)",
   "   Remote access: on at port {0} ({1}), {2}, with login; allows: {3}.": "   Accès à distance : activé sur le port {0} ({1}), {2}, avec connexion ; autorise : {3}.",
   "   Remote access: \"spawn\" allowed, but New agent is off (turn it on with HABBLAUD_PTY=1).": "   Accès à distance : \"spawn\" autorisé, mais Nouvel agent est désactivé (activez-le avec HABBLAUD_PTY=1).",
+  "   Remote access: HABBLAUD_REMOTE_TRUST_PROXY ignores \"{0}\" (not an IP address).": "   Accès à distance : HABBLAUD_REMOTE_TRUST_PROXY ignore \"{0}\" (ce n'est pas une adresse IP).",
+  "   Remote access: trusts {0} as a reverse proxy (X-Forwarded-For and X-Forwarded-Proto).": "   Accès à distance : fait confiance à {0} comme proxy inverse (X-Forwarded-For et X-Forwarded-Proto).",
   "   New agent: off ({0}).": "   Nouvel agent : désactivé ({0}).",
   "turn it on with HABBLAUD_PTY=1": "activez-le avec HABBLAUD_PTY=1",
   "same lock as messages": "même verrou que les messages",

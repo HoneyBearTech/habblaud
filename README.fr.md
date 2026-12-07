@@ -301,8 +301,20 @@ en vérifiant l'empreinte que le setup a affichée.
   avec un certificat valide sur `https://<computador>.<tailnet>.ts.net` ; ajoutez ce nom à `HABBLAUD_ALLOWED_HOSTS`.
   Pointez toujours vers le port distant, jamais vers le 4747 (qui ne demande pas de connexion).
 - **Session :** 30 jours ; changer le mot de passe (relancer le setup) les ferme toutes, et **Réglages › Accès
-  depuis le téléphone › Se déconnecter** ferme celle de cet appareil. Après 5 mauvais mots de passe d'affilée, chaque nouvelle tentative attend
-  de 1 s à 5 min.
+  depuis le téléphone › Se déconnecter** ferme celle de cet appareil.
+- **Mauvais mots de passe :** après 5 d'affilée depuis une adresse, les tentatives suivantes de cette adresse
+  attendent de 1 s à 5 min ; les autres adresses ne sont pas ralenties (une adresse IPv6 compte avec tout son bloc
+  /64). Environ 60 mauvais mots de passe en 5 minutes, toutes adresses confondues, mettent toutes les connexions en
+  pause jusqu'à la fin de ces 5 minutes. Dans Docker, tout visiteur arrive par l'adresse de Docker lui-même : ils
+  partagent donc un seul frein.
+- **Derrière un proxy inverse** (mode Node uniquement) : tout visiteur semble venir de l'adresse du proxy et partage
+  un seul frein. `HABBLAUD_REMOTE_TRUST_PROXY=<IP du proxy>` (à définir à la main ; plusieurs séparées par des
+  virgules) fait lire à Habblaud l'adresse du visiteur dans `X-Forwarded-For` et rend le cookie de connexion réservé
+  au HTTPS (`Secure`) quand le proxy indique `X-Forwarded-Proto: https`, mais seulement pour les requêtes qui
+  arrivent directement de cette adresse. N'indiquez que l'adresse exacte du proxy telle que Habblaud la voit :
+  quiconque peut envoyer par une adresse de la liste choisit l'adresse que voit le frein, et `127.0.0.1` fait
+  confiance à tout programme de cet ordinateur qui se connecte au port distant. Le journal du serveur liste les
+  proxies de confiance et signale les entrées qui ne sont pas des adresses IP. Docker l'ignore.
 - **L'IP a changé ?** `docker:up` réémet le certificat du serveur quand la nouvelle IP n'y figure pas ou quand il
   expire dans moins de 30 jours, avec la même CA (le téléphone continue de lui faire confiance) ; le serveur remplace le
   certificat sans redémarrer.
@@ -887,7 +899,8 @@ Tout fonctionne sans rien configurer. Si vous avez besoin d'ajuster quelque chos
 | `HABBLAUD_TERMINAL` | activé (en accès local uniquement) | `0` désactive le terminal, la réponse et l'envoi de messages depuis le bureau, et l'éditeur de personnage. Avec le port exposé, ils sont déjà désactivés, sans possibilité de les activer. |
 | `HABBLAUD_PTY` | désactivé | `1` active le terminal interactif (ouvrir, reprendre et fermer des sessions Claude Code depuis le bureau ; uniquement en accès local et hors Docker) et **Nouvel agent** (aussi dans Docker, via `npm run codex:bridge`). Lisez l'avertissement dans [Confidentialité et sécurité](#confidentialité-et-sécurité). |
 | `HABBLAUD_CLAUDE_BIN` | `claude` du PATH | L'exécutable de Claude Code que lancent le terminal interactif et Nouvel agent. |
-| `HABBLAUD_REMOTE_ALLOW` | `permissions` | Ce que peut faire le [téléphone avec connexion](#téléphone-avec-connexion-et-https-valider-les-demandes) : `permissions`, `messages`, `terminal`, `spawn` (séparés par des virgules) ou `none`. Les autres `HABBLAUD_REMOTE_*` sont écrites par `npm run remote:setup`. |
+| `HABBLAUD_REMOTE_ALLOW` | `permissions` | Ce que peut faire le [téléphone avec connexion](#téléphone-avec-connexion-et-https-valider-les-demandes) : `permissions`, `messages`, `terminal`, `spawn` (séparés par des virgules) ou `none`. Les autres `HABBLAUD_REMOTE_*`, sauf `HABBLAUD_REMOTE_TRUST_PROXY`, sont écrites par `npm run remote:setup`. |
+| `HABBLAUD_REMOTE_TRUST_PROXY` | — | Mode Node uniquement, à définir à la main : adresses IP exactes (séparées par des virgules) des proxies inverses devant le port distant, dont les `X-Forwarded-For` et `X-Forwarded-Proto` comptent. Voir [Derrière un proxy inverse](#téléphone-avec-connexion-et-https-valider-les-demandes). |
 | `HABBLAUD_MENSAGENS` | activé (avec le terminal) | `0` désactive seulement les messages depuis le bureau (la zone dans le terminal et dans les détails de l'agent). |
 | `HABBLAUD_CODEX` | activé | `0` désactive Codex dans le bureau. |
 | `HABBLAUD_CODEX_DIRS` | détection automatique | Dossiers de Codex, séparés par des virgules (à la place de `~/.codex*` et `CODEX_HOME`). |
@@ -903,7 +916,7 @@ Tout fonctionne sans rien configurer. Si vous avez besoin d'ajuster quelque chos
 
 **Dans Docker**, sont prises en compte `HABBLAUD_PORT`, `HABBLAUD_BIND`, `HABBLAUD_ALLOWED_HOSTS`, `HABBLAUD_DEMO`, `HABBLAUD_TERMINAL`,
 `HABBLAUD_MENSAGENS`, `HABBLAUD_CODEX`, `HABBLAUD_COPILOT`, `HABBLAUD_COPILOT_CREDIT_LIMIT`, `HABBLAUD_ANTIGRAVITY`, `HABBLAUD_UPDATE_CHECK`, `HABBLAUD_LANG`, `HABBLAUD_PTY`, les `HABBLAUD_WORLD*` et les
-`HABBLAUD_REMOTE_*` (dans le `.env` ou dans l'environnement) ainsi que `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` et
+`HABBLAUD_REMOTE_*` sauf `HABBLAUD_REMOTE_TRUST_PROXY` (dans le `.env` ou dans l'environnement) ainsi que `HABBLAUD_CLAUDE_DIRS`, `HABBLAUD_CODEX_DIRS`, `HABBLAUD_COPILOT_DIRS`, `HABBLAUD_ANTIGRAVITY_DIRS`, `HABBLAUD_USAGE_DIR` et
 `HABBLAUD_ACCOUNTS` (lues par `docker:up` sur l'hôte) ; les autres sont fixées à l'intérieur du conteneur. Options : `npm run docker:up -- --no-build` (démarre sans reconstruire),
 `npm run docker:down` (arrête) et `npm run docker:logs` (suit les journaux).
 
