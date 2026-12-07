@@ -1,7 +1,7 @@
 // Pure functions of scripts/docker-up.ts (importing the module doesn't start anything).
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DetectedAccount } from '../accounts/detect';
 import { legacyEnvWarning } from '../legacy';
 import { tempDir } from './fixtures';
@@ -35,6 +35,7 @@ import {
   planCopilotMounts,
   planMounts,
   planUp,
+  prepareHookKey,
   renderOverride,
   sanitizeCachedUsage,
   usageNote,
@@ -618,5 +619,104 @@ describe('docker-up: the local key of the Codex hook', () => {
     for (const over of [{ uid: 1000 }, { dockerDesktop: true }, { platform: 'darwin' as const }, { platform: 'win32' as const, uid: undefined }]) {
       expect(hookKeyAccess({ ...base, ...over }), JSON.stringify(over)).toEqual({ mode: 0o600 });
     }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('docker-up: preparing the hook key on the host (prepareHookKey)', () => {
+  const cleanups: Array<() => void> = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const c of cleanups.splice(0)) c();
+  });
+  /** A fresh ~/.habblaud and the group a file created in it really gets (the folder's, when it is setgid). */
+  function stateDir(): { dir: string; file: string; realGid: number } {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const dir = join(tmp.dir, '.habblaud');
+    mkdirSync(dir, { mode: 0o700 });
+    const st = statSync(dir);
+    return { dir, file: join(dir, 'codex-hook.key'), realGid: st.mode & 0o2000 ? st.gid : process.getgid!() };
+  }
+  /** Host uid that needs the group (not the container's 1000); its primary group in /etc/passwd is 7777, never the file's. */
+  const UID = 4242;
+  const PRIMARY = 7777;
+  /** Shared primary group, private real group: the real group decides, so 0640 with group_add. */
+  const sharedPrimary = (g: number) => ({
+    passwdDb: `me:x:${UID}:${PRIMARY}::/home/me:/bin/sh\nother:x:${UID + 1}:${PRIMARY}::/home/other:/bin/sh\n`,
+    groupDb: `staff:x:${PRIMARY}:\nmine:x:${g}:\n`,
+  });
+  /** Private primary group, shared real group: the real group decides, so 0600 with the warning. */
+  const privatePrimary = (g: number) => ({
+    passwdDb: `me:x:${UID}:${PRIMARY}::/home/me:/bin/sh\nother:x:${UID + 1}:${UID + 1}::/home/other:/bin/sh\n`,
+    groupDb: `me:x:${PRIMARY}:\nshared:x:${g}:me,other\n`,
+  });
+  const base = { platform: 'linux' as const, uid: UID, dockerDesktop: false, nsswitch: 'passwd: files\ngroup: files\n' };
+  const modeOf = (f: string) => statSync(f).mode & 0o777;
+
+  it("a new key is born 0600 and is judged by the group it really has, not by the user's primary group (both ways)", () => {
+    let s = stateDir();
+    let r = prepareHookKey({ ...base, dir: s.dir, ...sharedPrimary(s.realGid) });
+    expect(statSync(s.file).gid).toBe(s.realGid);
+    expect(r).toEqual({ file: realpathSync(s.file), gid: s.realGid, warnings: [] });
+    expect(modeOf(s.file)).toBe(0o640);
+    expect(readFileSync(s.file)).toHaveLength(32);
+    s = stateDir();
+    r = prepareHookKey({ ...base, dir: s.dir, ...privatePrimary(s.realGid) });
+    expect(r.file).toBe(realpathSync(s.file));
+    expect(r.gid).toBeUndefined();
+    expect(r.warnings).toEqual([expect.stringMatching(/isn't yours alone/)]);
+    expect(modeOf(s.file)).toBe(0o600);
+  });
+
+  it('an existing key is judged the same way, by its real group: 0600 → 0640 with a private group, 0640 → 0600 with a shared one', () => {
+    const s = stateDir();
+    writeFileSync(s.file, Buffer.alloc(32, 5), { mode: 0o600 });
+    chmodSync(s.file, 0o600);
+    expect(prepareHookKey({ ...base, dir: s.dir, ...sharedPrimary(s.realGid) })).toEqual({ file: realpathSync(s.file), gid: s.realGid, warnings: [] });
+    expect(modeOf(s.file)).toBe(0o640);
+    const r = prepareHookKey({ ...base, dir: s.dir, ...privatePrimary(s.realGid) });
+    expect(r).toMatchObject({ file: realpathSync(s.file), gid: undefined });
+    expect(r.warnings).toHaveLength(1);
+    expect(modeOf(s.file)).toBe(0o600);
+    expect(readFileSync(s.file).equals(Buffer.alloc(32, 5))).toBe(true);
+  });
+
+  it('no group needed (Docker Desktop, uid 1000, macOS): 0600, and a too-open key of ours is put back to 0600', () => {
+    for (const over of [{ dockerDesktop: true }, { uid: 1000 }, { platform: 'darwin' as const }]) {
+      const s = stateDir();
+      writeFileSync(s.file, Buffer.alloc(32, 6), { mode: 0o666 });
+      chmodSync(s.file, 0o666);
+      expect(prepareHookKey({ ...base, ...over, dir: s.dir, ...sharedPrimary(s.realGid) }), JSON.stringify(over)).toEqual({ file: realpathSync(s.file), gid: undefined, warnings: [] });
+      expect(modeOf(s.file)).toBe(0o600);
+    }
+  });
+
+  it('a symlink in place of the key: refused with a warning, nothing to mount, the target untouched', () => {
+    const s = stateDir();
+    const target = join(s.dir, '..', 'elsewhere.key');
+    writeFileSync(target, Buffer.alloc(32, 7), { mode: 0o644 });
+    chmodSync(target, 0o644);
+    symlinkSync(target, s.file);
+    const r = prepareHookKey({ ...base, dir: s.dir, ...sharedPrimary(s.realGid) });
+    expect(r).toEqual({ warnings: [expect.stringMatching(/not a safe Codex hook key/)] });
+    expect(lstatSync(s.file).isSymbolicLink()).toBe(true);
+    expect(modeOf(target)).toBe(0o644);
+  });
+
+  it("a key owned by someone else: refused with a warning, nothing to mount, its mode untouched", () => {
+    const s = stateDir();
+    writeFileSync(s.file, Buffer.alloc(32, 8), { mode: 0o644 });
+    chmodSync(s.file, 0o644);
+    vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1);
+    const r = prepareHookKey({ ...base, dir: s.dir, ...sharedPrimary(s.realGid) });
+    expect(r).toEqual({ warnings: [expect.stringMatching(/not a safe Codex hook key/)] });
+    expect(modeOf(s.file)).toBe(0o644);
+  });
+
+  it('a file of the wrong size: refused with a warning to delete it, never overwritten', () => {
+    const s = stateDir();
+    writeFileSync(s.file, 'short');
+    expect(prepareHookKey({ ...base, dir: s.dir, ...sharedPrimary(s.realGid) })).toEqual({ warnings: [expect.stringMatching(/delete it/)] });
+    expect(readFileSync(s.file, 'utf8')).toBe('short');
   });
 });

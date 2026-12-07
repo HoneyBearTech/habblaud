@@ -55,14 +55,14 @@
 // Antigravity 5h/weekly usage: the helper that runs on the host (npm run antigravity-usage:install) writes
 // antigravity-usage.json to the same folder; nothing more is mounted. The summary at the end says whether it is up to date.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AccountInfo, SourceInfo } from '../shared/types';
 import { codexDirsRefused, detectAccounts, discoverClaudeDirs, type DetectedAccount } from '../server/accounts/detect';
 import { detectCodexAccounts, discoverCodexDirs } from '../server/sources/codex/accounts';
-import { HOOK_KEY_ENV, HOOK_KEY_FILE, readHookKey } from '../server/codex/key';
+import { HOOK_KEY_ENV, HOOK_KEY_FILE, type HookKeyResult, readHookKey } from '../server/codex/key';
 import { copilotOverrides, CREDIT_LIMIT_ENV, detectCopilotAccounts, discoverCopilotDirs, parseCreditLimit } from '../server/sources/copilot/accounts';
 import { detectAntigravityAccounts, discoverAntigravityDirs } from '../server/sources/antigravity/accounts';
 import { describeStateMigration, LEGACY_NAME, legacyEnvWarning, migrateLegacyStateDir } from '../server/legacy';
@@ -811,49 +811,73 @@ function readText(file: string): string {
   }
 }
 
-/** Group of the hook key, if it exists. */
-function keyGid(file: string): number | undefined {
+/**
+ * Prepares the local key of the Codex hook in `dir` (on the host, ~/.habblaud; server/codex/key.ts) for the container.
+ * A new key is born 0600; only then, by the group the file really has (it may inherit a setgid folder's group), is
+ * the group read decided (hookKeyAccess), the same way for a key that already exists. Only a secured key counts: a
+ * symlink, something that isn't a 32-byte regular file, a file owned by someone else or a mode that can't be put
+ * right refuses it. `file` = the real path to mount; `gid` = the group for group_add; `warnings` = what to say.
+ * `uid`: the host's uid for the container's rule (keyNeedsGroup); the file's owner is always checked against this
+ * process.
+ */
+export function prepareHookKey(o: {
+  dir: string;
+  platform: NodeJS.Platform;
+  uid: number | undefined;
+  dockerDesktop: boolean;
+  groupDb: string;
+  passwdDb: string;
+  nsswitch?: string;
+}): { file?: string; gid?: number; warnings: string[] } {
+  const file = join(o.dir, HOOK_KEY_FILE);
+  const refused = (problem: HookKeyResult['problem']) => ({
+    warnings: [
+      problem === 'invalid'
+        ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [file])
+        : problem === 'insecure'
+          ? tr("{0} is not a safe Codex hook key (it must be a regular file, not a link, owned by you, and its mode couldn't be fixed); fix or delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.", [file])
+          : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [file]),
+    ],
+  });
+  let exists = true;
   try {
-    return statSync(file).gid;
+    lstatSync(file);
   } catch {
-    return undefined;
+    exists = false;
   }
+  if (!exists) {
+    // A new key is born 0600, whatever the group read will be.
+    const created = readHookKey(o.dir, { create: true, mode: 0o600 });
+    if (!created.key) return refused(created.problem);
+  }
+  // The group the file really has (an existing key keeps its mode until the decision; readHookKey checks the rest).
+  let gid: number | undefined;
+  try {
+    gid = lstatSync(file).gid;
+  } catch {
+    return refused('unreadable');
+  }
+  const plan = hookKeyAccess({ ...o, gid });
+  const r = readHookKey(o.dir, { mode: plan.mode });
+  if (!r.key) return refused(r.problem);
+  const real = realFile(file);
+  if (!real) return refused('unreadable');
+  return { file: real, gid: plan.groupAdd, warnings: plan.warning ? [plan.warning] : [] };
 }
 
-/**
- * Local key of the Codex hook on the host (server/codex/key.ts: 32 bytes, created if missing), which the hook reads in
- * ~/.habblaud, with the mode of hookKeyAccess. Runs after the ~/.codetown migration (creating ~/.habblaud before would
- * prevent the rename). Returns the real path of the file and, when the container reads it through its group, that
- * group; or nothing, with a warning.
- */
+/** Prepares the hook key in ~/.habblaud with this computer's facts, saying the warnings (prepareHookKey). */
 function ensureHookKey(dockerDesktop: boolean): { file?: string; gid?: number } {
-  const file = join(STATE_DIR, HOOK_KEY_FILE);
-  const access = (gid: number | undefined) =>
-    hookKeyAccess({ platform: process.platform, uid: process.getuid?.(), gid, dockerDesktop, groupDb: readText('/etc/group'), passwdDb: readText('/etc/passwd'), nsswitch: readText('/etc/nsswitch.conf') });
-  // The key's group, or, before it exists, the primary group it will be born with.
-  let plan = access(keyGid(file) ?? process.getgid?.());
-  const r = readHookKey(STATE_DIR, { create: true, mode: plan.mode });
-  if (!r.key) {
-    warn(
-      r.problem === 'invalid'
-        ? tr('{0} is not a valid Codex hook key (it must be a 32-byte file); delete it and run docker:up again. Until then, Codex hook events and approvals are refused in the container.', [tildify(file)])
-        : tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [tildify(file)]),
-    );
-    return {};
-  }
-  // Born with another group than expected (a setgid folder): decide again with the group it really has.
-  const gid = keyGid(file);
-  if (plan.groupAdd !== undefined && gid !== plan.groupAdd) {
-    plan = access(gid);
-    readHookKey(STATE_DIR, { mode: plan.mode });
-  }
-  if (plan.warning) warn(plan.warning);
-  const real = realFile(file);
-  if (!real) {
-    warn(tr("couldn't read or create {0}; Codex hook events and approvals will be refused in the container.", [tildify(file)]));
-    return {};
-  }
-  return { file: real, gid: plan.groupAdd };
+  const r = prepareHookKey({
+    dir: STATE_DIR,
+    platform: process.platform,
+    uid: process.getuid?.(),
+    dockerDesktop,
+    groupDb: readText('/etc/group'),
+    passwdDb: readText('/etc/passwd'),
+    nsswitch: readText('/etc/nsswitch.conf'),
+  });
+  for (const w of r.warnings) warn(w);
+  return { file: r.file, gid: r.gid };
 }
 
 function tildify(p: string): string {
