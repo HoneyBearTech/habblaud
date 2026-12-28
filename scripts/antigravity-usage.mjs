@@ -10,9 +10,10 @@
 // 1. runs `agy usage --json` directly (no shell). What `agy` writes to its error stream is never printed nor saved:
 //    it is only checked for a sign-in message ("sign in" / "signed in"), and only when `agy` exited with an error;
 // 2. accepts the output only with "status": "SUCCESS" for the `usage` command, and keeps ONLY, per model group, the
-//    group name and each limit's id, window (5h or weekly), fraction left and reset time. Everything else is dropped:
-//    the file records no folder and no account name. Every value is checked; output over 64 KB, with more than 8
-//    groups, more than 8 limits in a group or a name over 100 characters is refused; unknown windows are skipped;
+//    group name and each limit's id, window (5h or weekly), fraction left and reset time (when it has one: a limit
+//    not used yet comes without). Everything else is dropped: the file records no folder and no account name. Every
+//    value is checked; output over 64 KB, with more than 8 groups, more than 8 limits in a group or a name over 100
+//    characters is refused; unknown windows are skipped;
 // 3. writes the file atomically (tmp + rename), readable only by its owner (file 600, folder 700), with fetchedAt.
 //
 // On any failure it writes nothing, prints one fixed line to stderr and exits with EXIT_SIGN_IN (`agy` needs signing
@@ -67,11 +68,14 @@ function limitOf(b) {
   const id = cleanName(b.id) ?? refuse();
   const left = b.remaining_fraction;
   if (typeof left !== 'number' || !Number.isFinite(left) || left < 0 || left > 1) refuse();
+  const limit = { id, window: b.window, remaining_fraction: left };
   const reset = b.reset_time;
+  // A limit not used yet has no reset time. One that is there (null included) must be a valid date.
+  if (reset === undefined) return limit;
   if (typeof reset !== 'string' || !reset.trim() || reset.length > MAX_RESET_TEXT) refuse();
   const t = Date.parse(reset);
   if (Number.isNaN(t)) refuse();
-  return { id, window: b.window, remaining_fraction: left, reset_time: new Date(t).toISOString() };
+  return { ...limit, reset_time: new Date(t).toISOString() };
 }
 
 /**

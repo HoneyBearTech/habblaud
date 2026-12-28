@@ -112,6 +112,44 @@ describe('antigravity-usage.mjs: what is kept', () => {
     expect(groups).toEqual([{ name: 'Main Models', limits: [{ id: 'main-5h', window: '5h', remaining_fraction: 0.5, reset_time: '2026-12-02T22:48:28.000Z' }] }]);
   });
 
+  it('accepts a limit with no reset time (not used yet): it is kept, with no reset_time, and so are the other groups', () => {
+    const { reset_time: _weekly, ...weekly } = bucket('other-weekly', 'weekly', 1, '');
+    const { reset_time: _fiveHour, ...fiveHour } = bucket('other-5h', '5h', 1, '');
+    const groups = helper.parseUsageOutput(
+      sample({
+        groups: [
+          { name: 'Main Models', buckets: [bucket('main-weekly', 'weekly', 0.9583, '2026-12-08T14:33:02Z'), bucket('main-5h', '5h', 0.8856, '2026-12-02T22:48:28Z')] },
+          { name: 'Other Models', buckets: [weekly, fiveHour] },
+        ],
+      }),
+    );
+    // toStrictEqual: a reset_time key left as undefined would fail too.
+    expect(groups).toStrictEqual([
+      {
+        name: 'Main Models',
+        limits: [
+          { id: 'main-weekly', window: 'weekly', remaining_fraction: 0.9583, reset_time: '2026-12-08T14:33:02.000Z' },
+          { id: 'main-5h', window: '5h', remaining_fraction: 0.8856, reset_time: '2026-12-02T22:48:28.000Z' },
+        ],
+      },
+      {
+        name: 'Other Models',
+        limits: [
+          { id: 'other-weekly', window: 'weekly', remaining_fraction: 1 },
+          { id: 'other-5h', window: '5h', remaining_fraction: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses a reset time that is there but malformed: wrong type, blank, too long or not a date', () => {
+    const padded = `2026-12-02T22:48:28Z${' '.repeat(45)}`; // a valid date, but 65 characters
+    for (const reset of [null, 1_790_000_000, false, {}, [], '', '   ', padded, 'next tuesday']) {
+      const groups = [{ name: 'Main Models', buckets: [{ ...bucket('main-5h', '5h', 0.5, ''), reset_time: reset }] }];
+      expect(helper.parseUsageOutput(sample({ groups })), JSON.stringify(reset)).toBeUndefined();
+    }
+  });
+
   it('refuses broken JSON, anything but a success of the usage command, and values of the wrong kind', () => {
     for (const bad of [
       '',

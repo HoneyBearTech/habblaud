@@ -12,6 +12,12 @@ This fork's own releases start at 0.1.0; the sections below 0.1.0 are the origin
 
 ## [Unreleased]
 
+### Fixed
+
+- **Antigravity usage updates again when a limit hasn't been used yet.** Antigravity now leaves out the reset time of
+  such a limit, and the usage helper refused the whole reading because of it, so the bars stayed outdated. The limit is
+  now kept and shows 0% with no reset time.
+
 ## [0.1.1] - 2026-12-07
 
 ### Security
