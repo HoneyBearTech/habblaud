@@ -7,8 +7,9 @@
 //   {"fetchedAt": 1790000000000, "groups": [{"name": "Main Models", "limits": [
 //     {"id": "main-5h", "window": "5h", "remaining_fraction": 0.88, "reset_time": "2026-12-02T22:48:28.000Z"},
 //     {"id": "main-weekly", "window": "weekly", "remaining_fraction": 0.96, "reset_time": "2026-12-08T14:33:02.000Z"}]}]}
-// Used = 100% minus the fraction left. A limit not used yet comes with a reset time in 1970: it becomes 0% with no
-// reset time (not "just renewed"). A limit with no usable reset time but some use keeps its percent, with no reset time.
+// Used = 100% minus the fraction left. A limit not used yet comes with no reset_time (it used to be a date in
+// 1970): it becomes 0% with no reset time (not "just renewed"). A limit with no usable reset time but some use keeps its
+// percent, with no reset time.
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccountUsage, UsageGroup, UsageWindow } from '../../shared/types';
@@ -21,7 +22,7 @@ const MAX_FILE_BYTES = 64 * 1024;
 const MAX_GROUPS = 8;
 const MAX_LIMITS = 8;
 const MAX_NAME = 100;
-/** A reset time before this is "not used yet" (Antigravity sends 1 January 1970). */
+/** A reset time before this is "not used yet" (Antigravity used to send 1 January 1970). */
 const UNUSED_BEFORE = Date.UTC(2001, 0, 1);
 
 function windowOf(raw: Record<string, unknown>): UsageWindow | undefined {
