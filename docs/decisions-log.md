@@ -1,5 +1,11 @@
 # Decisions log
 
+## 2026-12-28: Antigravity limits with no reset time ([PR #46](https://github.com/HoneyBearTech/habblaud/pull/46))
+
+**Missing is accepted, malformed is not.** A limit that hasn't been used used to come with a 1970 reset time; now it comes with no `reset_time`, and the helper refused the whole reading. Such a limit is kept without the key. A `reset_time` that is there but isn't a valid date (`null` included) still refuses the reading. The server already handled a missing one, and still handles 1970.
+
+**Left alone (owner's choice).** The helper's failure messages and exit codes.
+
 ## 2026-12-07: Release 0.1.1 ([PR #30](https://github.com/HoneyBearTech/habblaud/pull/30))
 
 **Patch number.** Everything since 0.1.0 is security fixes and bug fixes (#25 to #29), so the last number goes up. The original project never used 0.1.1, so no old changelog link clashes.
